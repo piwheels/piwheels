@@ -29,6 +29,39 @@ with :option:`piw-master --archive-threshold`,
 :option:`piw-master --unarchive-threshold`, and
 :option:`piw-master --archive-interval`; see :doc:`master` for details.
 
+Safeguards
+----------
+
+* Nothing is moved if :option:`piw-master --archive-dir` isn't a mount
+  point. If the archive server's file-system isn't mounted, the "archive"
+  would just be a directory on the master's own disk.
+* Archiving stops when the archive server has less than
+  :option:`piw-master --archive-min-free` GB free, and unarchiving stops when
+  the master has less than :option:`piw-master --unarchive-min-free` GB free.
+  Free space is re-checked before each package.
+* If a copy fails (for example because the destination ran out of space),
+  the partial copy is removed, any files already copied for that package are
+  recorded as moved, and the rest of the pass is abandoned.
+
+.. _low-disk:
+
+Low disk space on the master
+----------------------------
+
+When the master's output path has :option:`piw-master --low-disk` GB free or
+less, the master enters "low disk" mode. Only the work that adds files stops:
+the build slaves are put to sleep, ``TheArchitect`` stops queuing builds, and
+:program:`piw-import` is refused. Everything else keeps running, including
+``TheArchivist``, download logging, and index page rebuilds (which archiving
+depends on, so index pages don't link to files that have moved). The master
+leaves low disk mode by itself once free space recovers to
+:option:`piw-master --low-disk-resume` GB.
+
+This is separate from putting the master to sleep from :program:`piw-monitor`,
+which still pauses everything. Recovering disk space never wakes a master the
+operator has put to sleep, and waking it while disk space is still low leaves
+the builds paused.
+
 .. _archive-audit-runbook:
 
 Manual audit and symlink repair
@@ -86,7 +119,7 @@ Synopsis
 .. code-block:: text
 
     piw-archive [-h] [--version] [-o PATH] --archive-dir PATH [--unarchive]
-                files_file
+                [--min-free GB] files_file
 
 Description
 -----------
@@ -118,3 +151,16 @@ Description
 
     Move files from the archive back to the master, instead of from the
     master to the archive
+
+.. option:: --min-free GB
+
+    Stop before copying any file that would leave the destination (the
+    archive server, or the master with :option:`--unarchive`) with less than
+    this much free space. Defaults to ``50`` when archiving and ``20`` when
+    unarchiving, the same as :option:`piw-master --archive-min-free` and
+    :option:`piw-master --unarchive-min-free`
+
+The script refuses to run if :option:`--archive-dir` isn't a mount point.
+If it stops early (for lack of space, or because a copy failed), it exits
+with an error saying how many files weren't copied. Files listed before that
+point have been copied; any partial copy is removed.

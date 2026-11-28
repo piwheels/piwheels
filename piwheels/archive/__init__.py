@@ -47,7 +47,17 @@ import logging
 from pathlib import Path
 import shutil
 
-from .. import __version__, terminal, const
+from .. import __version__, terminal, const, info
+
+
+#: Default minimum free space (in GB) to leave on the archive server when
+#: archiving; matches the default of :option:`piw-master --archive-min-free`
+ARCHIVE_MIN_FREE = 50
+
+#: Default minimum free space (in GB) to leave on the master when
+#: unarchiving; matches the default of
+#: :option:`piw-master --unarchive-min-free`
+UNARCHIVE_MIN_FREE = 20
 
 
 def main(args=None):
@@ -79,7 +89,15 @@ update.
     parser.add_argument(
         '--unarchive', action='store_true',
         help="Move files from the archive back to the master")
+    parser.add_argument(
+        '--min-free', metavar='GB', type=float, default=None,
+        help="Stop before copying any file that would leave the destination "
+        "with less than this much free space (default: %d when archiving, "
+        "%d when unarchiving)" % (ARCHIVE_MIN_FREE, UNARCHIVE_MIN_FREE))
     config = parser.parse_args(args)
+    if config.min_free is None:
+        config.min_free = (
+            UNARCHIVE_MIN_FREE if config.unarchive else ARCHIVE_MIN_FREE)
 
     config.output_path = Path(os.path.expanduser(config.output_path))
     config.archive_dir = Path(os.path.expanduser(config.archive_dir))
@@ -96,15 +114,39 @@ def do_archive(config):
     :param config:
         The configuration obtained from parsing the command line.
     """
+    if not os.path.ismount(config.archive_dir):
+        raise RuntimeError(
+            '%s is not a mount point; is the archive server mounted?' %
+            config.archive_dir)
     master_simple = config.output_path / 'simple'
     archive_simple = config.archive_dir / 'simple'
     if config.unarchive:
         src_simple, dst_simple = archive_simple, master_simple
     else:
         src_simple, dst_simple = master_simple, archive_simple
-    for f in config.files_file.read_text().splitlines():
+    min_free = config.min_free * 2**30
+    files = config.files_file.read_text().splitlines()
+    for index, f in enumerate(files):
         package, filename = f.split('/', 1)
-        if copy_file(src_simple, dst_simple, package, filename):
+        src_file = src_simple / package / filename
+        try:
+            size = src_file.lstat().st_size
+        except FileNotFoundError:
+            size = 0
+        _, free = info.get_disk_stats(dst_simple.parent)
+        if free - size < min_free:
+            raise RuntimeError(
+                'Stopping before %s: only %.1f GB free at %s (minimum %s GB); '
+                '%d of %d files not copied' % (
+                    f, free / 2**30, dst_simple.parent, config.min_free,
+                    len(files) - index, len(files)))
+        try:
+            copied = copy_file(src_simple, dst_simple, package, filename)
+        except OSError as exc:
+            raise RuntimeError(
+                'Failed to copy %s: %s; %d of %d files not copied' % (
+                    f, exc, len(files) - index, len(files)))
+        if copied:
             logging.info("%s %s", "Unarchiving" if config.unarchive else
                          "Archiving", f)
         else:
@@ -130,21 +172,30 @@ def copy_file(src_simple, dst_simple, package, filename):
     dereferenced.
 
     Returns ``True`` if the file was copied, or ``False`` if it was missing
-    from *src_simple*.
+    from *src_simple*. Any other :exc:`OSError` (e.g. the destination
+    running out of space) is re-raised after removing any partially written
+    copies from *dst_simple*.
     """
     src_file = src_simple / package / filename
     dst_file = dst_simple / package / filename
+    src_metadata = src_file.with_name(src_file.name + '.metadata')
+    dst_metadata = dst_file.with_name(dst_file.name + '.metadata')
     try:
         ensure_package_dir(dst_simple, package)
         shutil.copy2(src_file, dst_file, follow_symlinks=False)
     except FileNotFoundError:
         return False
-    src_metadata = src_file.with_name(src_file.name + '.metadata')
-    dst_metadata = dst_file.with_name(dst_file.name + '.metadata')
+    except OSError:
+        dst_file.unlink(missing_ok=True)
+        raise
     try:
         shutil.copy2(src_metadata, dst_metadata, follow_symlinks=False)
     except FileNotFoundError:
         pass
+    except OSError:
+        dst_metadata.unlink(missing_ok=True)
+        dst_file.unlink(missing_ok=True)
+        raise
     return True
 
 

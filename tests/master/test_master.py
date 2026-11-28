@@ -35,7 +35,7 @@ import pytest
 from conftest import find_message
 from piwheels import __version__, protocols, transport
 from piwheels.states import MasterStats
-from piwheels.master import main, const
+from piwheels.master import main, const, PiWheelsMaster
 
 
 @pytest.fixture()
@@ -295,3 +295,67 @@ def test_debug(mock_systemd, master_thread, master_control, caplog):
                         levelname='DEBUG', message='<< QUIT None')
     assert find_message(caplog.records, name='master.the_architect',
                         levelname='DEBUG', message='<< QUIT None')
+
+
+@pytest.fixture()
+def low_disk_master(request):
+    master = PiWheelsMaster()
+    builder = mock.Mock(pause_on_low_disk=True)
+    archivist = mock.Mock(pause_on_low_disk=False)
+    master.tasks = [builder, archivist]
+    master.slave_driver = mock.Mock()
+    config = mock.Mock(output_path='/output', low_disk=1, low_disk_resume=5)
+    with mock.patch('piwheels.master.info.get_disk_stats') as get_disk_stats:
+        def set_free(gb):
+            get_disk_stats.return_value = (100 * 2**30, gb * 2**30)
+            master.check_disk_space(config)
+        yield master, builder, archivist, set_free
+
+
+def test_low_disk_pauses_only_builders(low_disk_master):
+    master, builder, archivist, set_free = low_disk_master
+    set_free(10)
+    assert not master.low_disk
+    assert not builder.pause.called
+    set_free(0.5)
+    assert master.low_disk
+    assert builder.pause.call_count == 1
+    assert not archivist.pause.called
+    assert master.slave_driver.sleep_slave.call_args == mock.call(None)
+    # Staying low doesn't re-pause; recovering part-way doesn't resume
+    set_free(0.5)
+    set_free(3)
+    assert builder.pause.call_count == 1
+    assert not builder.resume.called
+    set_free(5)
+    assert not master.low_disk
+    assert builder.resume.call_count == 1
+    assert not archivist.resume.called
+    assert master.slave_driver.wake_slave.call_args == mock.call(None)
+
+
+def test_low_disk_recovery_respects_manual_sleep(low_disk_master):
+    master, builder, archivist, set_free = low_disk_master
+    master.do_sleep(None)
+    set_free(0.5)
+    set_free(10)
+    # The operator put everything to sleep; recovering disk space mustn't
+    # wake anything
+    assert not master.low_disk
+    assert not builder.resume.called
+    assert not archivist.resume.called
+    assert not master.slave_driver.wake_slave.called
+
+
+def test_manual_wake_while_low_disk(low_disk_master):
+    master, builder, archivist, set_free = low_disk_master
+    master.do_sleep(None)
+    set_free(0.5)
+    master.do_wake(None)
+    # Everything but the builders wakes
+    assert archivist.resume.call_count == 1
+    assert not builder.resume.called
+    assert not master.slave_driver.wake_slave.called
+    set_free(10)
+    assert builder.resume.call_count == 1
+    assert master.slave_driver.wake_slave.call_args == mock.call(None)

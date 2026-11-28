@@ -26,6 +26,8 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import errno
+import shutil
 from pathlib import Path
 from unittest import mock
 
@@ -50,11 +52,27 @@ def archivist_config(request, master_config, tmpdir):
     master_config.archive_threshold = 10
     master_config.unarchive_threshold = 1
     master_config.archive_interval = 24
+    master_config.archive_min_free = 50
+    master_config.unarchive_min_free = 20
     return master_config
 
 
 @pytest.fixture()
-def task(request, archivist_config, with_schema):
+def disk_free(request):
+    # Pretend the archive dir is a mount point and both file-systems have
+    # plenty of space; tests override the free space per path as required
+    free = {}
+    def get_disk_stats(path):
+        return (1000 * 2**30, free.get(Path(path), 1000 * 2**30))
+    with mock.patch('piwheels.master.the_archivist.os.path.ismount') as ismount, \
+            mock.patch('piwheels.master.the_archivist.info.get_disk_stats',
+                       side_effect=get_disk_stats):
+        ismount.return_value = True
+        yield free
+
+
+@pytest.fixture()
+def task(request, archivist_config, with_schema, disk_free):
     task = TheArchivist(archivist_config)
     # The web_queue (rebuild request) round-trip is exercised separately by
     # TheSecretary/TheScribe's own tests; here we only care that TheArchivist
@@ -124,3 +142,107 @@ def test_do_archive_run_skips_missing_files(db, task, archivist_config,
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.MASTER_LOCATION,)}
     task.web_queue.send_msg.assert_not_called()
+
+
+def test_do_archive_run_skips_unmounted_archive(db, task, archivist_config,
+                                                 with_files, disk_free):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    for state in with_files:
+        make_file(master_simple, 'foo', state.filename)
+
+    with mock.patch('piwheels.master.the_archivist.os.path.ismount') as ismount:
+        ismount.return_value = False
+        task.do_archive_run()
+
+    for state in with_files:
+        assert (master_simple / 'foo' / state.filename).exists()
+    assert not archive_simple.exists()
+    assert set(db.execute(
+        "SELECT location FROM files WHERE package_tag = 'foo'"
+    )) == {(const.MASTER_LOCATION,)}
+    task.web_queue.send_msg.assert_not_called()
+
+
+def test_do_archive_run_stops_when_archive_full(db, task, archivist_config,
+                                                 with_files, disk_free):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    for state in with_files:
+        make_file(master_simple, 'foo', state.filename)
+    disk_free[Path(archivist_config.archive_dir)] = 49 * 2**30
+
+    task.do_archive_run()
+
+    for state in with_files:
+        assert (master_simple / 'foo' / state.filename).exists()
+        assert not (archive_simple / 'foo' / state.filename).exists()
+    assert set(db.execute(
+        "SELECT location FROM files WHERE package_tag = 'foo'"
+    )) == {(const.MASTER_LOCATION,)}
+    task.web_queue.send_msg.assert_not_called()
+
+
+def test_do_archive_run_no_unarchive_when_master_low(db, task,
+                                                      archivist_config,
+                                                      with_files, disk_free):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    filenames = [s.filename for s in with_files]
+    with db.begin():
+        db.execute(
+            "UPDATE files SET location = %s", const.ARCHIVE_LOCATION)
+        for filename in filenames:
+            db.execute(
+                "INSERT INTO downloads "
+                "(filename, accessed_by, accessed_at) "
+                "VALUES (%s, '123.4.5.6', CURRENT_TIMESTAMP)", filename)
+    for state in with_files:
+        make_file(archive_simple, 'foo', state.filename)
+    disk_free[Path(archivist_config.output_path)] = 19 * 2**30
+
+    task.do_archive_run()
+
+    for state in with_files:
+        assert (archive_simple / 'foo' / state.filename).exists()
+        assert not (master_simple / 'foo' / state.filename).exists()
+    assert set(db.execute(
+        "SELECT location FROM files WHERE package_tag = 'foo'"
+    )) == {(const.ARCHIVE_LOCATION,)}
+    task.web_queue.send_msg.assert_not_called()
+
+
+def test_do_archive_run_stops_on_copy_failure(db, task, archivist_config,
+                                               with_files, disk_free):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    filenames = sorted(s.filename for s in with_files)
+    assert len(filenames) > 1
+    for filename in filenames:
+        make_file(master_simple, 'foo', filename)
+
+    real_copy2 = shutil.copy2
+    def copy2(src, dst, **kwargs):
+        # The first wheel (and its metadata) copies fine; the second runs
+        # out of space part way through
+        if Path(src).name == filenames[1]:
+            Path(dst).write_bytes(b'partial')
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return real_copy2(src, dst, **kwargs)
+
+    with mock.patch('piwheels.archive.shutil.copy2', side_effect=copy2):
+        task.do_archive_run()
+
+    # The first file was moved and recorded; the second is untouched on the
+    # master with no partial copy left in the archive
+    assert (archive_simple / 'foo' / filenames[0]).exists()
+    assert not (master_simple / 'foo' / filenames[0]).exists()
+    assert (master_simple / 'foo' / filenames[1]).exists()
+    assert not (archive_simple / 'foo' / filenames[1]).exists()
+    assert dict(list(db.execute(
+        "SELECT filename, location FROM files WHERE package_tag = 'foo'"
+    ))) == {
+        filenames[0]: const.ARCHIVE_LOCATION,
+        filenames[1]: const.MASTER_LOCATION,
+    }
+    task.web_queue.send_msg.assert_called_once_with('PROJECT', 'foo')

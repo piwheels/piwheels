@@ -122,6 +122,13 @@ class Task(Thread):
     :class:`PauseableTask`, or :class:`PausingTask`.
     """
     name = 'Task'
+    #: Set to :data:`True` in tasks that should be paused when the master's
+    #: output file-system is running low on space (see
+    #: :meth:`~piwheels.master.PiWheelsMaster.check_disk_space`). Only tasks
+    #: that cause files to be written to the output path should set this;
+    #: everything else (logging downloads, writing web pages, archiving) must
+    #: carry on regardless.
+    pause_on_low_disk = False
 
     def __init__(self, config, control_protocol=protocols.task_control):
         super().__init__()

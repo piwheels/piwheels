@@ -19,7 +19,8 @@ Synopsis
     piw-master [-h] [--version] [-c FILE] [-q] [-v] [-l FILE] [-d DSN]
                     [-o PATH] [--archive-dir PATH] [--archive-threshold N]
                     [--unarchive-threshold N] [--archive-interval HOURS]
-                    [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
+                    [--archive-min-free GB] [--unarchive-min-free GB]
+                    [--low-disk GB] [--low-disk-resume GB] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
                     [--pypi-simple URL] [--pypi-json URL] [--status-queue ADDR]
                     [--control-queue ADDR] [--import-queue ADDR]
                     [--log-queue ADDR] [--slave-queue ADDR] [--file-queue ADDR]
@@ -89,6 +90,27 @@ Description
 .. option:: --archive-interval HOURS
 
     The number of hours between automatic archive runs (default: ``24``)
+
+.. option:: --archive-min-free GB
+
+    Stop moving files to the archive when the archive server has less than
+    this much free space (default: ``50``)
+
+.. option:: --unarchive-min-free GB
+
+    Stop moving files back from the archive when the master has less than
+    this much free space (default: ``20``)
+
+.. option:: --low-disk GB
+
+    When the output path has this much free space or less, pause building
+    (and refuse imports) until space is recovered; see :ref:`low-disk`
+    (default: ``1``)
+
+.. option:: --low-disk-resume GB
+
+    Resume building once the output path has at least this much free space
+    again (default: ``5``)
 
 .. option:: --dev-mode
 

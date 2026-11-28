@@ -36,7 +36,7 @@ Defines the :class:`MrChase` task; see class for more details.
 from datetime import datetime, timezone
 from piwheels.format import canonicalize_name
 
-from .. import const, protocols, transport, tasks
+from .. import const, info, protocols, transport, tasks
 from ..states import BuildState
 from .the_oracle import DbClient
 from .file_juggler import FsClient
@@ -80,6 +80,8 @@ class MrChase(tasks.PauseableTask):
         self.skip_queue.connect(const.SKIP_QUEUE)
         self.db = DbClient(config, self.logger)
         self.fs = FsClient(config, self.logger)
+        self.output_path = config.output_path
+        self.low_disk = config.low_disk
         self.states = {}
 
     def close(self):
@@ -157,6 +159,12 @@ class MrChase(tasks.PauseableTask):
         if not state.files:
             self.logger.error('attempting to add empty build')
             return 'ERROR', 'no files listed for import'
+        # MrChase isn't paused when disk space runs low (piw-remove and
+        # friends are still useful then), but imports would only add files
+        _, free = info.get_disk_stats(self.output_path)
+        if free / 2**30 <= self.low_disk:
+            self.logger.error('refusing import due to lack of disk space')
+            return 'ERROR', 'insufficient disk space on master'
         build_armv6l_hack(state)
         build_abis = self.db.get_build_abis()
         if state.abi_tag not in build_abis:

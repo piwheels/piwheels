@@ -60,6 +60,7 @@ class SlaveDriver(tasks.PausingTask):
     """
     # pylint: disable=too-many-instance-attributes
     name = 'master.slave_driver'
+    pause_on_low_disk = True
 
     def __init__(self, config):
         super().__init__(config, control_protocol=protocols.slave_driver_control)

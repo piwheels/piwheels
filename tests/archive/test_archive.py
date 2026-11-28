@@ -1,0 +1,159 @@
+# The piwheels project
+#   Copyright (c) 2017 Ben Nuttall <https://github.com/bennuttall>
+#   Copyright (c) 2017 Dave Jones <dave@waveform.org.uk>
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+#     * Redistributions of source code must retain the above copyright
+#       notice, this list of conditions and the following disclaimer.
+#     * Redistributions in binary form must reproduce the above copyright
+#       notice, this list of conditions and the following disclaimer in the
+#       documentation and/or other materials provided with the distribution.
+#     * Neither the name of the copyright holder nor the
+#       names of its contributors may be used to endorse or promote products
+#       derived from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+
+
+import errno
+import shutil
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from piwheels import __version__
+from piwheels.archive import main
+
+
+GB = 2**30
+
+
+@pytest.fixture()
+def dirs(request, tmpdir):
+    output = Path(str(tmpdir.mkdir('output')))
+    archive = Path(str(tmpdir.mkdir('archive')))
+    for name in ('foo-1.0-py3-none-any.whl', 'foo-2.0-py3-none-any.whl'):
+        pkg_dir = output / 'simple' / 'foo'
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        (pkg_dir / name).write_bytes(b'x' * 1024)
+    files_file = Path(str(tmpdir.join('files.txt')))
+    files_file.write_text(
+        'foo/foo-1.0-py3-none-any.whl\nfoo/foo-2.0-py3-none-any.whl\n')
+    return output, archive, files_file
+
+
+@pytest.fixture()
+def disk_free(request):
+    # Pretend the archive dir is mounted, with free space settable per path
+    free = {}
+    def get_disk_stats(path):
+        return (1000 * GB, free.get(Path(path), 1000 * GB))
+    with mock.patch('piwheels.archive.os.path.ismount') as ismount, \
+            mock.patch('piwheels.archive.info.get_disk_stats',
+                       side_effect=get_disk_stats):
+        ismount.return_value = True
+        yield free
+
+
+def args(dirs, *extra):
+    output, archive, files_file = dirs
+    return [
+        '--output-path', str(output), '--archive-dir', str(archive),
+        str(files_file)] + list(extra)
+
+
+def test_help(capsys):
+    with pytest.raises(SystemExit):
+        main(['--help'])
+    out, err = capsys.readouterr()
+    assert out.startswith('usage:')
+    assert '--min-free' in out
+
+
+def test_version(capsys):
+    with pytest.raises(SystemExit):
+        main(['--version'])
+    out, err = capsys.readouterr()
+    assert out.strip() == __version__
+
+
+def test_archive(dirs, disk_free):
+    output, archive, files_file = dirs
+    main(args(dirs))
+    for name in ('foo-1.0-py3-none-any.whl', 'foo-2.0-py3-none-any.whl'):
+        assert (archive / 'simple' / 'foo' / name).exists()
+        # piw-archive only copies
+        assert (output / 'simple' / 'foo' / name).exists()
+
+
+def test_not_mounted(dirs, disk_free):
+    output, archive, files_file = dirs
+    with mock.patch('piwheels.archive.os.path.ismount') as ismount:
+        ismount.return_value = False
+        with pytest.raises(RuntimeError, match='not a mount point'):
+            main(args(dirs))
+    assert not (archive / 'simple').exists()
+
+
+def test_default_min_free_archive(dirs, disk_free):
+    output, archive, files_file = dirs
+    disk_free[archive] = 49 * GB
+    with pytest.raises(RuntimeError, match=r'minimum 50(\.0)? GB.*2 of 2'):
+        main(args(dirs))
+    assert not (archive / 'simple' / 'foo').exists()
+
+
+def test_default_min_free_unarchive(dirs, disk_free):
+    output, archive, files_file = dirs
+    shutil.move(str(output / 'simple'), str(archive / 'simple'))
+    disk_free[output] = 19 * GB
+    with pytest.raises(RuntimeError, match=r'minimum 20(\.0)? GB.*2 of 2'):
+        main(args(dirs, '--unarchive'))
+    assert not (output / 'simple' / 'foo').exists()
+
+
+def test_min_free_option(dirs, disk_free):
+    output, archive, files_file = dirs
+    disk_free[archive] = 5 * GB
+    with pytest.raises(RuntimeError, match=r'minimum 10(\.0)? GB'):
+        main(args(dirs, '--min-free', '10'))
+    main(args(dirs, '--min-free', '4'))
+    assert (archive / 'simple' / 'foo' / 'foo-2.0-py3-none-any.whl').exists()
+
+
+def test_min_free_counts_file_size(dirs, disk_free):
+    # Exactly the minimum is free: copying any non-empty file would dip
+    # below it
+    output, archive, files_file = dirs
+    disk_free[archive] = 4 * GB
+    with pytest.raises(RuntimeError, match='Stopping before'):
+        main(args(dirs, '--min-free', '4'))
+
+
+def test_copy_failure(dirs, disk_free):
+    output, archive, files_file = dirs
+    real_copy2 = shutil.copy2
+    def copy2(src, dst, **kwargs):
+        if Path(src).name == 'foo-2.0-py3-none-any.whl':
+            Path(dst).write_bytes(b'partial')
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return real_copy2(src, dst, **kwargs)
+    with mock.patch('piwheels.archive.shutil.copy2', side_effect=copy2):
+        with pytest.raises(RuntimeError, match='1 of 2 files not copied'):
+            main(args(dirs))
+    assert (archive / 'simple' / 'foo' / 'foo-1.0-py3-none-any.whl').exists()
+    assert not (
+        archive / 'simple' / 'foo' / 'foo-2.0-py3-none-any.whl').exists()
