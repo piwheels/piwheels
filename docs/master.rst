@@ -19,7 +19,7 @@ Synopsis
     piw-master [-h] [--version] [-c FILE] [-q] [-v] [-l FILE] [-d DSN]
                     [-o PATH] [--archive-dir PATH] [--archive-threshold N]
                     [--unarchive-threshold N] [--archive-interval HOURS]
-                    [--archive-min-free GB] [--unarchive-min-free GB]
+                    [--archive-timeout MINUTES] [--archive-min-free GB] [--unarchive-min-free GB]
                     [--low-disk GB] [--low-disk-resume GB] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
                     [--pypi-simple URL] [--pypi-json URL] [--status-queue ADDR]
                     [--control-queue ADDR] [--import-queue ADDR]
@@ -91,7 +91,13 @@ Description
 
 .. option:: --archive-interval HOURS
 
-    The number of hours between automatic archive runs (default: ``24``)
+    The number of hours between automatic archive runs (default: ``24``).
+    The first run happens this long after the master starts, not immediately
+
+.. option:: --archive-timeout MINUTES
+
+    Cancel the archive run's candidate queries (and abandon that run) if they
+    take longer than this (default: ``10``)
 
 .. option:: --archive-min-free GB
 

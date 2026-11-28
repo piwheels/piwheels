@@ -270,5 +270,34 @@ def test_broken_task_quits(master_config, master_control_queue):
         assert not task.is_alive()
         # Ensure the broken task tells the master to quit
         assert master_control_queue.recv_msg() == ('QUIT', None)
+        assert task.failed
     finally:
         task.close()
+
+
+def test_task_not_failed_on_quit(master_config):
+    task = CounterTask(master_config)
+    try:
+        task.start()
+        task.quit()
+        task.join(10)
+        assert not task.failed
+    finally:
+        task.close()
+
+
+def test_task_interval_run_now():
+    handler = mock.Mock()
+    interval = tasks.TaskInterval(timedelta(hours=1), handler)
+    interval.poll()
+    assert handler.call_count == 1
+
+
+def test_task_interval_delayed():
+    handler = mock.Mock()
+    interval = tasks.TaskInterval(timedelta(hours=1), handler, run_now=False)
+    interval.poll()
+    assert handler.call_count == 0
+    interval.last_run -= timedelta(hours=1)
+    interval.poll()
+    assert handler.call_count == 1

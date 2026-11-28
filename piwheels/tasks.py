@@ -84,14 +84,17 @@ class TaskControl(Exception):
 class TaskInterval:
     """
     Associates *handler*, a method to be periodically called, with *interval*,
-    the period of time to wait between runs.
+    the period of time to wait between runs. If *run_now* is :data:`True`
+    (the default) the first run happens immediately, otherwise it happens
+    after the first *interval* has elapsed.
     """
-    def __init__(self, interval, handler):
+    def __init__(self, interval, handler, run_now=True):
         assert isinstance(interval, timedelta)
         self.interval = interval
-        self.last_run = None
+        self.last_run = datetime.now(tz=UTC)
         self.handler = handler
-        self.force()
+        if run_now:
+            self.force()
 
     def force(self):
         self.last_run = datetime.now(tz=UTC) - self.interval
@@ -154,6 +157,8 @@ class Task(Thread):
         self.quit_queue.connect(config.control_queue)
         self.register(control_queue, self.handle_control)
         self.ready = Event()
+        #: Set if the task terminated due to an unhandled exception
+        self.failed = False
 
     def close(self):
         """
@@ -178,7 +183,7 @@ class Task(Thread):
         self.sockets[socket] = None
         return socket
 
-    def every(self, interval, handler):
+    def every(self, interval, handler, *, run_now=True):
         """
         Register *handler* to be called every *interval* periodically.
 
@@ -187,8 +192,12 @@ class Task(Thread):
 
         :param handler:
             The function or method to call periodically.
+
+        :param bool run_now:
+            If :data:`True` (the default), *handler* first runs as soon as the
+            task starts; otherwise it first runs after *interval* has elapsed.
         """
-        self.intervals.append(TaskInterval(interval, handler))
+        self.intervals.append(TaskInterval(interval, handler, run_now))
 
     def force(self, handler):
         """
@@ -318,6 +327,7 @@ class Task(Thread):
         except TaskQuit:
             self.logger.info('stopping')
         except:
+            self.failed = True
             self.quit_queue.send_msg('QUIT')
             self.logger.exception('unhandled exception in %r', self)
         finally:

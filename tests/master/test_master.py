@@ -359,3 +359,25 @@ def test_manual_wake_while_low_disk(low_disk_master):
     set_free(10)
     assert builder.resume.call_count == 1
     assert master.slave_driver.wake_slave.call_args == mock.call(None)
+
+
+def test_task_failure_exit_code(mock_pypi, mock_context, mock_systemd,
+                                mock_signal, tmpdir, db_url, db, with_schema,
+                                caplog):
+    # A task dying of an unhandled exception shuts the master down with a
+    # non-zero exit code, so that systemd's Restart=on-failure restarts it
+    with mock.patch('piwheels.master.CloudGazer.read_pypi') as read_pypi:
+        read_pypi.side_effect = OSError('the database system is shutting down')
+        assert main([
+            '--dsn', db_url,
+            '--output-path', str(tmpdir.join('output')),
+            '--status-queue',  'ipc://' + str(tmpdir.join('status-queue')),
+            '--control-queue', 'ipc://' + str(tmpdir.join('control-queue')),
+            '--slave-queue',   'ipc://' + str(tmpdir.join('slave-queue')),
+            '--file-queue',    'ipc://' + str(tmpdir.join('file-queue')),
+            '--import-queue',  'ipc://' + str(tmpdir.join('import-queue')),
+            '--log-queue',     'ipc://' + str(tmpdir.join('log-queue')),
+        ]) == 1
+    assert find_message(caplog.records,
+                        message='exiting after failure of master.cloud_gazer')
+

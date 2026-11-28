@@ -28,10 +28,12 @@
 
 import errno
 import shutil
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from piwheels import const
 from piwheels.master.the_archivist import TheArchivist
@@ -54,6 +56,7 @@ def archivist_config(request, master_config, tmpdir):
     master_config.archive_interval = 24
     master_config.archive_min_free = 50
     master_config.unarchive_min_free = 20
+    master_config.archive_timeout = 10
     return master_config
 
 
@@ -246,3 +249,74 @@ def test_do_archive_run_stops_on_copy_failure(db, task, archivist_config,
         filenames[1]: const.MASTER_LOCATION,
     }
     task.web_queue.send_msg.assert_called_once_with('PROJECT', 'foo')
+
+
+def logged(caplog, prefix):
+    return any(r.getMessage().startswith(prefix) for r in caplog.records)
+
+
+def test_first_run_delayed(task):
+    # Restarting the master shouldn't immediately run the expensive archive
+    # queries
+    with mock.patch.object(task, 'do_archive_run') as run:
+        for interval in task.intervals:
+            interval.handler = run
+            interval.poll()
+    assert not run.called
+
+
+def test_queries_use_timeout(task):
+    with mock.patch.object(task, 'db') as db:
+        db.get_archive_candidates.return_value = []
+        db.get_unarchive_candidates.return_value = []
+        task.do_archive_run()
+    assert db.get_archive_candidates.call_args == mock.call(
+        10, timedelta(minutes=10))
+    assert db.get_unarchive_candidates.call_args == mock.call(
+        1, timedelta(minutes=10))
+
+
+def test_db_error_abandons_run(task, caplog):
+    with mock.patch.object(task, 'db') as db:
+        db.get_archive_candidates.side_effect = OperationalError(
+            'SELECT', {}, Exception('canceling statement due to statement '
+                                    'timeout'))
+        task.do_archive_run()
+        assert not db.get_unarchive_candidates.called
+        assert logged(caplog, 'abandoned archive run: ')
+        # The next run reconnects first; if that fails, the run is skipped
+        db.reconnect.side_effect = OperationalError(
+            'connect', {}, Exception('the database system is shutting down'))
+        db.get_archive_candidates.reset_mock()
+        task.do_archive_run()
+        assert db.reconnect.call_count == 1
+        assert not db.get_archive_candidates.called
+        assert logged(caplog, 'skipping archive run: database unavailable')
+        # Once the database is back, runs resume
+        db.reconnect.side_effect = None
+        db.get_archive_candidates.side_effect = None
+        db.get_archive_candidates.return_value = []
+        db.get_unarchive_candidates.return_value = []
+        task.do_archive_run()
+        assert db.reconnect.call_count == 2
+        assert db.get_unarchive_candidates.called
+        task.do_archive_run()
+        assert db.reconnect.call_count == 2
+
+
+def test_quit_cancels_query(task):
+    with mock.patch.object(task, 'db') as db:
+        task.quit()
+        assert db._conn.connection.cancel.call_count == 1
+        assert task.quitting
+
+
+def test_quit_stops_moving_files(db, task, archivist_config, with_files):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    for state in with_files:
+        make_file(master_simple, 'foo', state.filename)
+    task.quitting = True
+    task.do_archive_run()
+    for state in with_files:
+        assert (master_simple / 'foo' / state.filename).exists()
+    task.web_queue.send_msg.assert_not_called()

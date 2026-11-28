@@ -8,6 +8,9 @@ Wants=piwheels-archive-mount.service
 [Service]
 Type=notify
 Restart=on-failure
+# Give the database (etc.) time to come back between attempts rather than
+# hitting the start limit and giving up
+RestartSec=30
 User=piwheels
 NoNewPrivileges=true
 TimeoutStartSec=3m

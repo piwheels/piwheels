@@ -93,6 +93,13 @@ Safeguards
   :option:`piw-master --archive-min-free` GB free, and unarchiving stops when
   the master has less than :option:`piw-master --unarchive-min-free` GB free.
   Free space is re-checked before each package.
+* The first run happens one :option:`piw-master --archive-interval` after
+  the master starts rather than immediately, so a restart doesn't add the
+  expensive candidate queries to the database's start-up load. Those queries
+  are cancelled if they exceed :option:`piw-master --archive-timeout`
+  minutes.
+* A database error abandons the current run without stopping the master;
+  the next run reconnects.
 * If a copy fails (for example because the destination ran out of space),
   the partial copy is removed, any files already copied for that package are
   recorded as moved, and the rest of the pass is abandoned.

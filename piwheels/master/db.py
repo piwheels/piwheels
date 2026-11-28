@@ -743,14 +743,24 @@ class Database:
     # TheArchitect's get_build_queue, they're only ever run by TheArchivist
     # task over its own direct database connection, not via the shared
     # TheOracle worker pool
-    def get_archive_candidates(self, threshold):
+    def _set_local_timeout(self, timeout):
+        # Must be called within a transaction; the setting lasts until the
+        # end of that transaction only
+        if timeout is not None:
+            self._conn.execute(
+                "SELECT set_config('statement_timeout', %s, true)",
+                ('%dms' % (timeout.total_seconds() * 1000),))
+
+    def get_archive_candidates(self, threshold, timeout=None):
         """
         Returns a list of (package, filename) tuples for files currently on
         the master whose builds received fewer than *threshold* downloads in
         the last month; these are candidates for moving to the archive
-        server.
+        server. If *timeout* (a :class:`~datetime.timedelta`) is given, the
+        query is cancelled if it runs for longer.
         """
         with self._conn.begin():
+            self._set_local_timeout(timeout)
             return [
                 (row.package, row.filename)
                 for row in self._conn.execute(
@@ -759,14 +769,16 @@ class Database:
                     (const.MASTER_LOCATION, threshold))
             ]
 
-    def get_unarchive_candidates(self, threshold):
+    def get_unarchive_candidates(self, threshold, timeout=None):
         """
         Returns a list of (package, filename) tuples for files currently on
         the archive server whose builds received more than *threshold*
         downloads in the last month; these are candidates for moving back to
-        the master.
+        the master. If *timeout* (a :class:`~datetime.timedelta`) is given,
+        the query is cancelled if it runs for longer.
         """
         with self._conn.begin():
+            self._set_local_timeout(timeout)
             return [
                 (row.package, row.filename)
                 for row in self._conn.execute(

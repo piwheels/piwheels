@@ -136,6 +136,10 @@ write access to the output directory.
             help="The number of hours between automatic archive runs "
             "(default: %(default)s)")
         parser.add_argument(
+            '--archive-timeout', metavar='MINUTES', type=float, default=10,
+            help="Cancel the archive run's candidate queries if they take "
+            "longer than this (default: %(default)s)")
+        parser.add_argument(
             '--archive-min-free', metavar='GB', type=float,
             default=ARCHIVE_MIN_FREE,
             help="Stop moving files to the archive when the archive server "
@@ -324,6 +328,13 @@ write access to the output directory.
             self.ext_status_queue.close()
             self.logger.info('closed all queues')
             ctx.close()
+        failed = [task.name for task in self.tasks if task.failed]
+        if failed:
+            # Exit non-zero so that a supervisor (e.g. systemd with
+            # Restart=on-failure) restarts the master
+            self.logger.error('exiting after failure of %s', ', '.join(failed))
+            return 1
+        return 0
 
     def main_loop(self, systemd, config):
         """

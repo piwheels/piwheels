@@ -472,3 +472,13 @@ def test_set_files_location(db_intf, db, with_files):
     assert set(db.execute(
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.ARCHIVE_LOCATION,)}
+
+
+def test_archive_candidates_timeout(db_intf, db, with_files):
+    expected = set(db_intf.get_archive_candidates(10))
+    assert set(db_intf.get_archive_candidates(
+        10, timedelta(minutes=10))) == expected
+    assert db_intf.get_unarchive_candidates(
+        0, timedelta(minutes=10)) == []
+    # The timeout is local to the query's transaction
+    assert db_intf._conn.scalar("SHOW statement_timeout") == '0'

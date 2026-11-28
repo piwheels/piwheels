@@ -38,6 +38,8 @@ from pathlib import Path
 from itertools import groupby
 from operator import itemgetter
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from .. import const, info, protocols, tasks, transport
 from ..archive import archive_mounted, copy_file, delete_file
 from .db import Database
@@ -73,6 +75,13 @@ class TheArchivist(tasks.PauseableTask):
     This task is deliberately not paused when the master runs low on disk
     space (it's what frees that space); see
     :meth:`~piwheels.master.PiWheelsMaster.check_disk_space`.
+
+    The first run happens one ``--archive-interval`` after the master starts
+    (not immediately), so restarting the master doesn't immediately add the
+    expensive candidate queries to the database's start-up load. Those
+    queries are cancelled if they exceed ``--archive-timeout``. A database
+    error abandons the current run without stopping the master; the next run
+    reconnects.
     """
     name = 'master.the_archivist'
 
@@ -87,15 +96,32 @@ class TheArchivist(tasks.PauseableTask):
         self.unarchive_min_free = config.unarchive_min_free
         self.archive_threshold = config.archive_threshold
         self.unarchive_threshold = config.unarchive_threshold
+        self.query_timeout = timedelta(minutes=config.archive_timeout)
+        self.reconnect_db = False
+        self.quitting = False
         self.web_queue = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.web_queue.connect(config.web_queue)
         self.every(
-            timedelta(hours=config.archive_interval), self.do_archive_run)
+            timedelta(hours=config.archive_interval), self.do_archive_run,
+            run_now=False)
 
     def close(self):
         self.db.close()
         super().close()
+
+    def quit(self):
+        """
+        Overridden to cancel any running query, and to abandon a run in
+        progress after the current package, so shutdown isn't held up.
+        """
+        self.quitting = True
+        try:
+            self.db._conn.connection.cancel()
+        except Exception:  # pylint: disable=broad-except
+            # No connection (or nothing to cancel); nothing to do
+            pass
+        super().quit()
 
     def do_archive_run(self):
         """
@@ -108,15 +134,38 @@ class TheArchivist(tasks.PauseableTask):
                 'file-system as %s; is the archive server mounted?',
                 self.archive_dir, self.output_path)
             return
+        if self.reconnect_db:
+            try:
+                self.db.reconnect()
+            except SQLAlchemyError as exc:
+                self.logger.error(
+                    'skipping archive run: database unavailable: %s', exc)
+                return
+            self.reconnect_db = False
         self.logger.info('starting archive run')
-        self._move_files(
-            self.db.get_archive_candidates(self.archive_threshold),
-            self.master_simple, self.archive_simple,
-            const.ARCHIVE_LOCATION, 'archiving', self.archive_min_free)
-        self._move_files(
-            self.db.get_unarchive_candidates(self.unarchive_threshold),
-            self.archive_simple, self.master_simple,
-            const.MASTER_LOCATION, 'unarchiving', self.unarchive_min_free)
+        try:
+            self._move_files(
+                self.db.get_archive_candidates(
+                    self.archive_threshold, self.query_timeout),
+                self.master_simple, self.archive_simple,
+                const.ARCHIVE_LOCATION, 'archiving', self.archive_min_free)
+            self._move_files(
+                self.db.get_unarchive_candidates(
+                    self.unarchive_threshold, self.query_timeout),
+                self.archive_simple, self.master_simple,
+                const.MASTER_LOCATION, 'unarchiving', self.unarchive_min_free)
+        except SQLAlchemyError as exc:
+            # Includes the candidate queries exceeding query_timeout (or
+            # being cancelled by quit), and the database going away. Files
+            # are only deleted from their source once the database records
+            # their new location, so abandoning a run part way through only
+            # ever leaves harmless duplicates
+            self.reconnect_db = True
+            if self.quitting:
+                self.logger.warning('abandoned archive run during shutdown')
+            else:
+                self.logger.error('abandoned archive run: %s', exc)
+            return
         self.logger.info('finished archive run')
 
     def _move_files(self, candidates, src_simple, dst_simple, new_location,
@@ -124,6 +173,9 @@ class TheArchivist(tasks.PauseableTask):
         # candidates is a list of (package, filename) tuples, ordered by
         # package (see get_archive_candidates/get_unarchive_candidates)
         for package, group in groupby(candidates, key=itemgetter(0)):
+            if self.quitting:
+                self.logger.warning('stopped %s during shutdown', verb)
+                return
             # Re-check before every package as a single pass can move a lot
             # of data
             _, free = info.get_disk_stats(dst_simple.parent)
