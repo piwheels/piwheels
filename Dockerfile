@@ -35,7 +35,7 @@ RUN apt install -y python3 python3-pip python3-setuptools python3-wheel python3-
     python3-apt python3-requests python3-sqlalchemy python3-psycopg2 python3-chameleon \
     python3-simplejson python3-urwid python3-pygeoip
 
-COPY setup.cfg setup.py /app/
+COPY pyproject.toml README.rst LICENSE.rst /app/
 COPY piwheels/ /app/piwheels/
 WORKDIR /app
 
@@ -78,7 +78,7 @@ RUN apt update && \
     python3-pytest python3-pytest-cov python3-apt python3-requests python3-psycopg2 \
     python3-chameleon python3-simplejson python3-bs4
 
-COPY setup.cfg setup.py /app/
+COPY pyproject.toml README.rst LICENSE.rst /app/
 COPY piwheels/ /app/piwheels/
 WORKDIR /app
 
