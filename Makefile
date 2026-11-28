@@ -7,7 +7,7 @@ PYTEST ?= $(if $(shell which pytest),pytest,pytest-3)
 TWINE ?= twine
 PYFLAGS ?=
 DEST_DIR ?= /
-DOC_HTML ?= docs/build/html
+DOC_HTML ?= build/html
 DOC_REQS=rtd_requirements.txt
 
 # Find the location of python-apt (only packaged for apt, not pip)
