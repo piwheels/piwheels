@@ -30,13 +30,23 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import os
+import re
+import tomllib
 from pathlib import Path
 from datetime import datetime
-from setuptools.config import read_configuration
 
 on_rtd = os.environ.get('READTHEDOCS', '').lower() == 'true'
-config = read_configuration(str(Path(__file__).parent / '..' / 'setup.cfg'))
-metadata = config['metadata']
+root = Path(__file__).parent / '..'
+with (root / 'pyproject.toml').open('rb') as f:
+    project_meta = tomllib.load(f)['project']
+metadata = {
+    'name': project_meta['name'],
+    'author': project_meta['authors'][0]['name'],
+    'version': re.search(
+        r"^__version__ = '([^']+)'",
+        (root / 'piwheels' / '__init__.py').read_text(),
+        re.MULTILINE).group(1),
+}
 
 # -- Project information -----------------------------------------------------
 
