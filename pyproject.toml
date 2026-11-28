@@ -109,8 +109,8 @@ addopts = "-r=sx --cov --tb=short"
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["piwheels"]
-omit = ["piwheels/monitor/*", "piwheels/widgets/*"]
+source_pkgs = ["piwheels"]
+omit = ["*/piwheels/monitor/*", "*/piwheels/widgets/*"]
 branch = true
 
 [tool.coverage.report]
