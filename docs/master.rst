@@ -74,8 +74,10 @@ Description
 
 .. option:: --archive-dir PATH
 
-    The location of the archive server's mount point. If not given, the
-    automatic archiving task is disabled; see :doc:`archive`
+    The archive's web root (the directory containing its ``simple``
+    directory) on the archive server's mount, e.g.
+    :file:`/home/piwheels/archive/www`. If not given, the automatic archiving
+    task is disabled; see :doc:`archive`
 
 .. option:: --archive-threshold N
 

@@ -34,6 +34,8 @@ the file-movement helpers shared with :class:`~piwheels.master.the_archivist.The
 
 .. autofunction:: do_archive
 
+.. autofunction:: archive_mounted
+
 .. autofunction:: ensure_package_dir
 
 .. autofunction:: copy_file
@@ -85,7 +87,8 @@ update.
         help="The path under which the website is stored")
     parser.add_argument(
         '--archive-dir', required=True,
-        help="The location of the archive server's mount point")
+        help="The archive's web root (the directory containing its "
+        "\"simple\" directory) on the archive server's mount")
     parser.add_argument(
         '--unarchive', action='store_true',
         help="Move files from the archive back to the master")
@@ -114,10 +117,10 @@ def do_archive(config):
     :param config:
         The configuration obtained from parsing the command line.
     """
-    if not os.path.ismount(config.archive_dir):
+    if not archive_mounted(config.archive_dir, config.output_path):
         raise RuntimeError(
-            '%s is not a mount point; is the archive server mounted?' %
-            config.archive_dir)
+            '%s is missing or on the same file-system as %s; is the archive '
+            'server mounted?' % (config.archive_dir, config.output_path))
     master_simple = config.output_path / 'simple'
     archive_simple = config.archive_dir / 'simple'
     if config.unarchive:
@@ -153,6 +156,25 @@ def do_archive(config):
             logging.warning(
                 "File %s not found in %s", f,
                 "archive" if config.unarchive else "on master")
+
+
+def archive_mounted(archive_dir, output_path):
+    """
+    Returns :data:`True` if *archive_dir* exists and is on a different
+    file-system to *output_path*.
+
+    *archive_dir* is normally a directory within the archive server's mount
+    point rather than the mount point itself, so this can't simply use
+    :func:`os.path.ismount`. If the archive isn't mounted, *archive_dir*
+    either doesn't exist or (if something created it under the empty mount
+    point) is on the master's own disk. If sshfs has died, :func:`os.stat`
+    fails with "Transport endpoint is not connected". Either way, nothing
+    should be copied there.
+    """
+    try:
+        return os.stat(archive_dir).st_dev != os.stat(output_path).st_dev
+    except OSError:
+        return False
 
 
 def ensure_package_dir(simple_path, package):

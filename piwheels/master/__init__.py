@@ -118,7 +118,8 @@ write access to the output directory.
             "writable by the current user")
         parser.add_argument(
             '--archive-dir', metavar='PATH', default=None,
-            help="The location of the archive server's mount point; if not "
+            help="The archive's web root (the directory containing its "
+            "\"simple\" directory) on the archive server's mount; if not "
             "given, the automatic archiving task is disabled")
         parser.add_argument(
             '--archive-threshold', metavar='N', type=int, default=10,

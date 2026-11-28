@@ -35,7 +35,7 @@ from unittest import mock
 import pytest
 
 from piwheels import __version__
-from piwheels.archive import main
+from piwheels.archive import main, archive_mounted
 
 
 GB = 2**30
@@ -61,10 +61,10 @@ def disk_free(request):
     free = {}
     def get_disk_stats(path):
         return (1000 * GB, free.get(Path(path), 1000 * GB))
-    with mock.patch('piwheels.archive.os.path.ismount') as ismount, \
+    with mock.patch('piwheels.archive.archive_mounted') as mounted, \
             mock.patch('piwheels.archive.info.get_disk_stats',
                        side_effect=get_disk_stats):
-        ismount.return_value = True
+        mounted.return_value = True
         yield free
 
 
@@ -101,9 +101,9 @@ def test_archive(dirs, disk_free):
 
 def test_not_mounted(dirs, disk_free):
     output, archive, files_file = dirs
-    with mock.patch('piwheels.archive.os.path.ismount') as ismount:
-        ismount.return_value = False
-        with pytest.raises(RuntimeError, match='not a mount point'):
+    with mock.patch('piwheels.archive.archive_mounted') as mounted:
+        mounted.return_value = False
+        with pytest.raises(RuntimeError, match='is the archive server mounted'):
             main(args(dirs))
     assert not (archive / 'simple').exists()
 
@@ -157,3 +157,31 @@ def test_copy_failure(dirs, disk_free):
     assert (archive / 'simple' / 'foo' / 'foo-1.0-py3-none-any.whl').exists()
     assert not (
         archive / 'simple' / 'foo' / 'foo-2.0-py3-none-any.whl').exists()
+
+
+def fake_stat(devices):
+    def stat(path):
+        try:
+            dev = devices[str(path)]
+        except KeyError:
+            raise FileNotFoundError(path)
+        if isinstance(dev, Exception):
+            raise dev
+        return mock.Mock(st_dev=dev)
+    return stat
+
+
+@pytest.mark.parametrize('devices, expected', [
+    # Archive mounted: www is on the sshfs file-system
+    ({'/archive/www': 2, '/output': 1}, True),
+    # Not mounted: www missing under the empty mount point
+    ({'/output': 1}, False),
+    # Not mounted, but something created www on the master's disk
+    ({'/archive/www': 1, '/output': 1}, False),
+    # sshfs died, leaving a stale mount
+    ({'/archive/www': OSError(errno.ENOTCONN, 'not connected'),
+      '/output': 1}, False),
+])
+def test_archive_mounted(devices, expected):
+    with mock.patch('piwheels.archive.os.stat', side_effect=fake_stat(devices)):
+        assert archive_mounted(Path('/archive/www'), Path('/output')) is expected

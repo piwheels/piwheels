@@ -59,15 +59,15 @@ def archivist_config(request, master_config, tmpdir):
 
 @pytest.fixture()
 def disk_free(request):
-    # Pretend the archive dir is a mount point and both file-systems have
-    # plenty of space; tests override the free space per path as required
+    # Pretend the archive is mounted and both file-systems have plenty of
+    # space; tests override the free space per path as required
     free = {}
     def get_disk_stats(path):
         return (1000 * 2**30, free.get(Path(path), 1000 * 2**30))
-    with mock.patch('piwheels.master.the_archivist.os.path.ismount') as ismount, \
+    with mock.patch('piwheels.master.the_archivist.archive_mounted') as mounted, \
             mock.patch('piwheels.master.the_archivist.info.get_disk_stats',
                        side_effect=get_disk_stats):
-        ismount.return_value = True
+        mounted.return_value = True
         yield free
 
 
@@ -151,8 +151,8 @@ def test_do_archive_run_skips_unmounted_archive(db, task, archivist_config,
     for state in with_files:
         make_file(master_simple, 'foo', state.filename)
 
-    with mock.patch('piwheels.master.the_archivist.os.path.ismount') as ismount:
-        ismount.return_value = False
+    with mock.patch('piwheels.master.the_archivist.archive_mounted') as mounted:
+        mounted.return_value = False
         task.do_archive_run()
 
     for state in with_files:

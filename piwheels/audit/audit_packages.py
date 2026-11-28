@@ -111,7 +111,8 @@ number of given packages, or all packages in the index.
         help="If specified, the script will create missing .whl.metadata files")
     parser.add_argument(
         '--archive-dir',
-        help="The location of the archive server's mount point")
+        help="The archive's web root (the directory containing its "
+        "\"simple\" directory) on the archive server's mount")
     config = parser.parse_args(args)
     terminal.configure_logging(config.log_level, config.log_file)
 

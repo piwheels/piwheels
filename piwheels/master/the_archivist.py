@@ -33,14 +33,13 @@ Defines the :class:`TheArchivist` task; see class for more details.
     :members:
 """
 
-import os
 from datetime import timedelta
 from pathlib import Path
 from itertools import groupby
 from operator import itemgetter
 
 from .. import const, info, protocols, tasks, transport
-from ..archive import copy_file, delete_file
+from ..archive import archive_mounted, copy_file, delete_file
 from .db import Database
 
 
@@ -59,9 +58,11 @@ class TheArchivist(tasks.PauseableTask):
 
     Several safeguards limit what a run will do:
 
-    * Nothing is moved if the archive directory isn't a mount point; if the
-      archive server's file-system isn't mounted, the "archive" would just be
-      a directory on the master's own disk.
+    * Nothing is moved unless the archive directory exists on a different
+      file-system to the master's output path (see
+      :func:`~piwheels.archive.archive_mounted`); if the archive server's
+      file-system isn't mounted, the "archive" would just be a directory on
+      the master's own disk.
     * Archiving stops when the archive has less than ``--archive-min-free``
       GB free.
     * Unarchiving stops when the master has less than
@@ -78,7 +79,8 @@ class TheArchivist(tasks.PauseableTask):
     def __init__(self, config):
         super().__init__(config)
         self.db = Database(config.dsn)
-        self.master_simple = Path(config.output_path) / 'simple'
+        self.output_path = Path(config.output_path)
+        self.master_simple = self.output_path / 'simple'
         self.archive_dir = Path(config.archive_dir)
         self.archive_simple = self.archive_dir / 'simple'
         self.archive_min_free = config.archive_min_free
@@ -100,10 +102,11 @@ class TheArchivist(tasks.PauseableTask):
         Runs one archiving pass (master to archive) followed by one
         unarchiving pass (archive to master).
         """
-        if not os.path.ismount(self.archive_dir):
+        if not archive_mounted(self.archive_dir, self.output_path):
             self.logger.error(
-                'skipping archive run: %s is not a mount point',
-                self.archive_dir)
+                'skipping archive run: %s is missing or on the same '
+                'file-system as %s; is the archive server mounted?',
+                self.archive_dir, self.output_path)
             return
         self.logger.info('starting archive run')
         self._move_files(

@@ -24,17 +24,71 @@ which periodically:
    been copied and the database/index have been updated.
 
 This task is only enabled when :option:`piw-master --archive-dir` is given
-(pointing at the archive server's mount point). Its behaviour can be tuned
+(pointing at the archive's web root on the archive server's mount). Its
+behaviour can be tuned
 with :option:`piw-master --archive-threshold`,
 :option:`piw-master --unarchive-threshold`, and
 :option:`piw-master --archive-interval`; see :doc:`master` for details.
 
+Mounting the archive
+--------------------
+
+The master reaches the archive server over `sshfs`_, mounted by a
+:manpage:`systemd(1)` service rather than :file:`/etc/fstab`. This means
+systemd restarts the mount if sshfs dies, and clears a stale mount before
+remounting. First, as the piwheels user on the master, set up key-based SSH
+access to the archive server, with a ``piwheelsarchive`` entry in
+:file:`~/.ssh/config`:
+
+.. code-block:: text
+    :caption: ~piwheels/.ssh/config
+
+    Host piwheelsarchive
+        HostName archive1.piwheels.org
+        User piwheels
+        IdentityFile ~/.ssh/id_rsa
+
+The key must not need a passphrase, since the service can't prompt for one.
+Connect once by hand so that the archive's host key is recorded:
+
+.. code-block:: console
+
+    # apt install sshfs
+    # su - piwheels
+    $ ssh-copy-id piwheelsarchive
+    $ ssh piwheelsarchive true
+    $ mkdir ~/archive
+
+Then install the service, setting ``ARCHIVE_REMOTE`` and ``ARCHIVE_MOUNT``
+to suit. The archive's web root (the ``www`` directory containing
+``simple``) sits within the mount, so with the default ``ARCHIVE_MOUNT``
+pass :file:`/home/piwheels/archive/www` to
+:option:`piw-master --archive-dir`:
+
+.. literalinclude:: ../piwheels-archive-mount.service
+    :language: ini
+    :caption: /etc/systemd/system/piwheels-archive-mount.service
+
+.. code-block:: console
+
+    # systemctl daemon-reload
+    # systemctl enable --now piwheels-archive-mount.service
+
+:file:`piwheels-master.service` is ordered after this service and *wants*
+it, but doesn't *require* it. If the archive is unavailable, the master
+keeps running and building, and ``TheArchivist`` skips its runs until the
+mount is back (see below).
+
+.. _sshfs: https://github.com/libfuse/sshfs
+
 Safeguards
 ----------
 
-* Nothing is moved if :option:`piw-master --archive-dir` isn't a mount
-  point. If the archive server's file-system isn't mounted, the "archive"
-  would just be a directory on the master's own disk.
+* Nothing is moved unless :option:`piw-master --archive-dir` exists on a
+  different file-system to the master's output path. If the archive server's
+  file-system isn't mounted, the "archive" would just be a directory on the
+  master's own disk. (It's normally a directory *within* the mount, so a
+  plain mount point check isn't enough.)
 * Archiving stops when the archive server has less than
   :option:`piw-master --archive-min-free` GB free, and unarchiving stops when
   the master has less than :option:`piw-master --unarchive-min-free` GB free.
@@ -145,7 +199,8 @@ Description
 
 .. option:: --archive-dir PATH
 
-    The location of the archive server's mount point (required)
+    The archive's web root (the directory containing its ``simple``
+    directory) on the archive server's mount (required)
 
 .. option:: --unarchive
 
@@ -160,7 +215,9 @@ Description
     unarchiving, the same as :option:`piw-master --archive-min-free` and
     :option:`piw-master --unarchive-min-free`
 
-The script refuses to run if :option:`--archive-dir` isn't a mount point.
+The script refuses to run if :option:`--archive-dir` is missing or on the
+same file-system as :option:`--output-path`, i.e. if the archive isn't
+mounted.
 If it stops early (for lack of space, or because a copy failed), it exits
 with an error saying how many files weren't copied. Files listed before that
 point have been copied; any partial copy is removed.

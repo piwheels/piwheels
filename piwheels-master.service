@@ -1,6 +1,9 @@
 [Unit]
 Description=The piwheels master service
-After=local-fs.target network.target
+After=local-fs.target network.target piwheels-archive-mount.service
+# Wants, not Requires: the master must keep running (and building) if the
+# archive is unavailable; TheArchivist skips its runs while it's unmounted
+Wants=piwheels-archive-mount.service
 
 [Service]
 Type=notify
