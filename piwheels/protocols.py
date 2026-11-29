@@ -126,6 +126,8 @@ _master_stats = ExactSequence([
     int,          # swap free
     float,        # load average
     float,        # board temperature (C)
+    int,          # archive disk size (0 if not configured or mounted)
+    int,          # archive disk free (0 if not configured or mounted)
 ])
 
 

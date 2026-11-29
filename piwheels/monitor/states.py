@@ -120,6 +120,9 @@ class MasterState:
                     return 'alert'
                 elif latest.disk_free < latest.disk_size * 0.1:
                     return 'alert'
+                elif latest.archive_size and (
+                        latest.archive_free < latest.archive_size * 0.1):
+                    return 'alert'
                 elif latest.mem_free < latest.mem_size * 0.1:
                     return 'alert'
                 elif latest.swap_size and (latest.swap_free < latest.swap_size * 0.5):

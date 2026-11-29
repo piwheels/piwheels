@@ -159,6 +159,9 @@ class TrendBar(ur.Widget):
             timestamps, readings = zip(*stats)
             self._latest = readings[-1]
             values = sorted(readings)
+            self._low = values[0]
+            self._high = values[-1]
+            self._value = readings[-1]
             self._minimum = values[0]  if self.minimum is None else self.minimum
             self._maximum = values[-1] if self.maximum is None else self.maximum
             assert self._maximum >= self._minimum
@@ -243,6 +246,12 @@ class GraphBar(ur.Widget):
     """
     A right-to-left scrolling historical bar-chart plotting the median of each
     minute of a metric using unicode chars.
+
+    The label after the bar is produced by *format*, which is either a
+    :meth:`str.format` template or a callable accepting keyword arguments.
+    Both receive *min* and *max* (the scale of the bar, which is the range of
+    the readings unless *minimum* or *maximum* were given), *low* and *high*
+    (the actual range of the readings), and *value* (the latest reading).
     """
     _sizing = frozenset([ur.FLOW])
     ignore_focus = True
@@ -267,6 +276,9 @@ class GraphBar(ur.Widget):
         self._format = format
         self._minimum = None
         self._maximum = None
+        self._low = None
+        self._high = None
+        self._value = None
         self._history = None
 
     def rows(self, size, focus=False):
@@ -282,6 +294,9 @@ class GraphBar(ur.Widget):
             # then the median over the deltas of the history range
             timestamps, readings = zip(*stats)
             values = sorted(readings)
+            self._low = values[0]
+            self._high = values[-1]
+            self._value = readings[-1]
             self._minimum = values[0]  if self.minimum is None else self.minimum
             self._maximum = values[-1] if self.maximum is None else self.maximum
             assert self._maximum >= self._minimum
@@ -301,6 +316,7 @@ class GraphBar(ur.Widget):
             self._history = history
         else:
             self._minimum = self._maximum = self._history = None
+            self._low = self._high = self._value = None
         self._invalidate()
 
     def render(self, size, focus=False):
@@ -312,10 +328,13 @@ class GraphBar(ur.Widget):
             # Minimum and maximum are equal; display nothing
             return ur.SolidCanvas('╌', maxcol, 1)
 
+        fields = dict(
+            min=self._minimum, max=self._maximum, low=self._low,
+            high=self._high, value=self._value)
         if isinstance(self._format, str):
-            label = self._format.format(min=self._minimum, max=self._maximum)
+            label = self._format.format(**fields)
         else:
-            label = self._format(self._minimum, self._maximum)
+            label = self._format(**fields)
         bar_len = maxcol - len(label)
         if bar_len < 4:
             # Bar is too short to be useful; just display ▸▸▸
