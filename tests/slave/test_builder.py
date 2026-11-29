@@ -914,6 +914,8 @@ def make_wheel_obj(tmpdir, filename, name='foo', version='0.1'):
     ('foo-0.1-py3-none-any.whl', 'foo', '0.1'),
     ('foo-0.1-cp311-cp311-linux_armv7l.whl', 'foo', '0.1'),
     ('foo-0.1-cp311-cp311-linux_armv6l.whl', 'foo', '0.1'),
+    ('foo-0.1-py2.py3-none-any.whl', 'foo', '0.1'),
+    ('foo-0.1-cp311-abi3-linux_armv7l.whl', 'foo', '0.1'),
     ('Foo_Bar-0.1-py3-none-any.whl', 'foo-bar', '0.1'),
     ('foo_bar-0.1-py3-none-any.whl', 'Foo.Bar', '0.1'),
     ('foo-1.0.post1-py3-none-any.whl', 'foo', '1.0-post1'),
@@ -1014,3 +1016,27 @@ def test_builder_rejects_wrong_platform(tmpdir):
     assert not b.status
     assert not b.wheels
     assert re.search(r"platform tag 'manylinux2014_x86_64'", b.output)
+
+
+@pytest.mark.parametrize('filename, kind', [
+    # https://github.com/piwheels/piwheels/issues/383
+    ('foo-0.1-py3  #universal=1-none-any.whl', 'python'),
+    ('foo-0.1-py35, py36-none-any.whl', 'python'),
+    ('foo-0.1-= py37-none-any.whl', 'python'),
+    ('foo-0.1-py3.-none-any.whl', 'python'),
+    ('foo-0.1-py3-no ne-any.whl', 'ABI'),
+    ('foo-0.1-py3-none-any#x.whl', 'platform'),
+])
+def test_validate_wheel_malformed_tag(tmpdir, filename, kind):
+    wheel = make_wheel_obj(tmpdir, filename)
+    with pytest.raises(builder.BadWheel,
+                       match='malformed {} tag'.format(kind)):
+        builder.validate_wheel(wheel, 'foo', '0.1')
+
+
+def test_builder_rejects_malformed_tag(tmpdir):
+    b = run_builder(
+        tmpdir, 'foo-0.1-py35, py36-none-any.whl', make_wheel())
+    assert not b.status
+    assert not b.wheels
+    assert re.search(r"malformed python tag 'py35, py36'", b.output)

@@ -71,6 +71,12 @@ VALID_PLATFORMS = {'any', 'linux_armv7l', 'linux_armv6l'}
 # without running auditwheel. These are really linux_armv7l wheels
 _MANYLINUX_ARMV7L = re.compile(r'^manylinux(?:1|2010|2014|_\d+_\d+)_armv7l$')
 
+# A python, ABI or platform tag (or a compressed set of them, separated by
+# dots); pip rejects wheel filenames with anything else in these parts. Bad
+# tags usually come from a malformed python_tag in setup.cfg, e.g.
+# "py3  #universal=1" or "py35, py36"
+_VALID_TAG = re.compile(r'^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$')
+
 
 class BadWheel(Exception):
     pass
@@ -185,9 +191,17 @@ def validate_wheel(wheel, package, version):
     """
     Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) would be
     ignored by pip when installing *version* of *package* from piwheels. This
-    happens if the wheel's filename has a non-matching package or version
-    tag, or a platform tag that pip on a Raspberry Pi won't accept.
+    happens if the wheel's filename has a malformed python, ABI or platform
+    tag, a non-matching package or version tag, or a platform tag that pip
+    on a Raspberry Pi won't accept.
     """
+    for name, tag in (('python', wheel.py_version_tag),
+                      ('ABI', wheel.abi_tag),
+                      ('platform', wheel.platform_tag)):
+        if not _VALID_TAG.match(tag):
+            raise BadWheel(
+                'Wheel %s has malformed %s tag %r; pip would ignore it' % (
+                    wheel.filename, name, tag))
     if canonicalize_name(wheel.package_tag) != canonicalize_name(package):
         raise BadWheel(
             'Wheel %s has package tag %r which does not match package %r; '
