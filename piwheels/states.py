@@ -881,7 +881,11 @@ class MasterStats(namedtuple('MasterStats', (
     'swap_free',
     'load_average',
     'cpu_temp',
-))):
+    'archive_size',
+    'archive_free',
+), defaults=(0, 0))):
+    # archive_size and archive_free are 0 when no archive is configured, or
+    # it isn't mounted
     __slots__ = ()
 
     def as_message(self):

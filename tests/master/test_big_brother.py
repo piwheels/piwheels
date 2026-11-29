@@ -163,6 +163,70 @@ def test_update_stats(master_status_queue, task, stats_data):
             'STATS', stats_data.as_message())
 
 
+@pytest.fixture()
+def archive_task(request, master_config, tmpdir):
+    master_config.archive_dir = str(tmpdir.mkdir('archive'))
+    task = BigBrother(master_config)
+    yield task
+    task.close()
+
+
+def test_no_archive_stats(task):
+    # Without --archive-dir there's nothing to measure
+    assert task.update_archive_stats not in [
+        interval.handler for interval in task.intervals]
+    assert task.stats.archive_size == 0
+    assert task.stats.archive_free == 0
+
+
+def test_update_archive_stats(archive_task, master_config):
+    assert archive_task.update_archive_stats in [
+        interval.handler for interval in archive_task.intervals]
+    with mock.patch('piwheels.master.big_brother.archive_mounted') as mounted, \
+            mock.patch('piwheels.info.get_disk_stats') as disk:
+        mounted.return_value = True
+        disk.return_value = (4000, 300)
+        archive_task.update_archive_stats()
+        disk.assert_called_once_with(master_config.archive_dir)
+        assert archive_task.stats.archive_size == 4000
+        assert archive_task.stats.archive_free == 300
+        # Not mounted (or the mount has died): no figures, rather than the
+        # stats of the master's own disk under the mount point
+        mounted.return_value = False
+        archive_task.update_archive_stats()
+        assert archive_task.stats.archive_size == 0
+        assert archive_task.stats.archive_free == 0
+
+
+def test_update_archive_stats_error(archive_task, caplog):
+    with mock.patch('piwheels.master.big_brother.archive_mounted') as mounted, \
+            mock.patch('piwheels.info.get_disk_stats') as disk:
+        mounted.return_value = True
+        disk.side_effect = OSError('Transport endpoint is not connected')
+        archive_task.stats = archive_task.stats._replace(
+            archive_size=4000, archive_free=300)
+        archive_task.update_archive_stats()
+        assert archive_task.stats.archive_size == 0
+        assert archive_task.stats.archive_free == 0
+    assert any('failed to read archive disk stats' in r.getMessage()
+               for r in caplog.records)
+
+
+def test_archive_stats_sent(master_status_queue, archive_task):
+    # The archive figures go out with the rest of the stats
+    with mock.patch('piwheels.master.big_brother.archive_mounted') as mounted, \
+            mock.patch('piwheels.info.get_disk_stats') as disk:
+        mounted.return_value = True
+        disk.return_value = (4000, 300)
+        archive_task.update_archive_stats()
+    archive_task.update_stats()
+    msg, data = master_status_queue.recv_msg()
+    assert msg == 'STATS'
+    stats = MasterStats.from_message(data)
+    assert stats.archive_size == 4000
+    assert stats.archive_free == 300
+
+
 def test_gen_disk_stats(task, stats_queue):
     task.intervals.clear()
     with mock.patch('piwheels.master.big_brother.datetime') as dt:

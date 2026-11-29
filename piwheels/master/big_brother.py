@@ -34,10 +34,12 @@ Defines the :class:`BigBrother` task; see class for more details.
 """
 
 import os
+from pathlib import Path
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from .. import const, protocols, transport, tasks, info, states
+from ..archive import archive_mounted
 from .the_oracle import DbClient
 
 
@@ -59,6 +61,11 @@ class BigBrother(tasks.PausingTask):
         super().__init__(config, control_protocol=protocols.big_brother_control)
         self.paused = False
         self.init_stats = True
+        self.output_path = Path(config.output_path)
+        if config.archive_dir is None:
+            self.archive_dir = None
+        else:
+            self.archive_dir = Path(config.archive_dir)
         self.history = deque(maxlen=100)
         self.stats = states.MasterStats(**{
             'timestamp':             datetime.now(tz=UTC),
@@ -95,6 +102,10 @@ class BigBrother(tasks.PausingTask):
         self.every(timedelta(minutes=60), self.update_search_index)
         self.every(timedelta(seconds=60), self.update_homepage)
         self.every(timedelta(seconds=10), self.update_stats)
+        if self.archive_dir is not None:
+            # Less often than the other stats as this is a round-trip to the
+            # archive server
+            self.every(timedelta(seconds=60), self.update_archive_stats)
         self.db = DbClient(config, self.logger)
 
     def close(self):
@@ -163,6 +174,24 @@ class BigBrother(tasks.PausingTask):
                 cpu_temp=info.get_cpu_temp(), load_average=os.getloadavg()[0])
             self.history.append(self.stats)
             self.status_queue.send_msg('STATS', self.stats.as_message())
+
+    def update_archive_stats(self):
+        """
+        Record the size and free space of the archive server's disk, or zero
+        for both if the archive isn't mounted.
+        """
+        if archive_mounted(self.archive_dir, self.output_path):
+            try:
+                archive_size, archive_free = info.get_disk_stats(
+                    str(self.archive_dir))
+            except OSError as exc:
+                self.logger.warning(
+                    'failed to read archive disk stats: %s', exc)
+                archive_size = archive_free = 0
+        else:
+            archive_size = archive_free = 0
+        self.stats = self.stats._replace(
+            archive_size=archive_size, archive_free=archive_free)
 
     def replay_stats(self):
         self._ctrl('STATS')
