@@ -73,7 +73,7 @@ def short_size(size):
 
 def free_label(*, value, max, **kwargs):
     """
-    Label for a usage bar of a resource (disk, memory, swap) whose *value* is
+    Label for a usage bar of a resource (disk, memory) whose *value* is
     the amount used and *max* the total, showing the amount free and the
     total, e.g. " 50 GB free / 1.0 TB".
     """
@@ -106,7 +106,6 @@ class MasterStatsBox(wdg.WidgetWrap):
             minimum=40, maximum=80, format=TEMPERATURE_FORMAT)
         self.disk_bar = usage_bar()
         self.archive_bar = usage_bar()
-        self.swap_bar = usage_bar()
         self.memory_bar = usage_bar()
         self.builds_bar = wdg.RatioBar()
         self.queue_bar = wdg.RatioBar()
@@ -126,7 +125,6 @@ class MasterStatsBox(wdg.WidgetWrap):
                             wdg.Text('Build Time'),
                             wdg.Text('File Count'),
                             wdg.Text('Queue'),
-                            wdg.Text(''),
                         ])),
                         wdg.Pile([
                             self.board_label,
@@ -136,7 +134,6 @@ class MasterStatsBox(wdg.WidgetWrap):
                             self.builds_time_label,
                             self.files_count_label,
                             self.queue_bar,
-                            wdg.Text(''),
                         ]),
                         (12, wdg.Pile([
                             wdg.Text('Builds/hr'),
@@ -145,7 +142,6 @@ class MasterStatsBox(wdg.WidgetWrap):
                             wdg.Text('Load Avg'),
                             wdg.Text('Disk'),
                             wdg.Text('Archive'),
-                            wdg.Text('Swap'),
                             wdg.Text('Memory'),
                         ])),
                         wdg.Pile([
@@ -155,7 +151,6 @@ class MasterStatsBox(wdg.WidgetWrap):
                             self.load_bar,
                             self.disk_bar,
                             self.archive_bar,
-                            self.swap_bar,
                             self.memory_bar,
                         ]),
                     ], dividechars=1),
@@ -175,7 +170,6 @@ class MasterStatsBox(wdg.WidgetWrap):
         if not state.stats:
             self.disk_bar.update(())
             self.archive_bar.update(())
-            self.swap_bar.update(())
             self.memory_bar.update(())
             self.queue_bar.update({})
             self.builds_bar.update({})
@@ -188,10 +182,8 @@ class MasterStatsBox(wdg.WidgetWrap):
         else:
             latest = state.stats[-1]
             self.disk_bar.maximum = latest.disk_size
-            self.swap_bar.maximum = latest.swap_size
             self.memory_bar.maximum = latest.mem_size
             self.disk_bar.update(invert(state.stats, 'disk_free', 'disk_size'))
-            self.swap_bar.update(invert(state.stats, 'swap_free', 'swap_size'))
             self.memory_bar.update(invert(state.stats, 'mem_free', 'mem_size'))
             if latest.archive_size:
                 # Only the stats from while the archive was mounted
@@ -237,7 +229,6 @@ class SlaveStatsBox(wdg.WidgetWrap):
             minimum=40, maximum=80, delta=timedelta(seconds=15),
             format=TEMPERATURE_FORMAT)
         self.disk_bar = usage_bar(delta=timedelta(seconds=15))
-        self.swap_bar = usage_bar(delta=timedelta(seconds=15))
         self.memory_bar = usage_bar(delta=timedelta(seconds=15))
         super().__init__(
             wdg.AttrMap(
@@ -261,14 +252,12 @@ class SlaveStatsBox(wdg.WidgetWrap):
                             wdg.Text('Temperature'),
                             wdg.Text('Load Avg'),
                             wdg.Text('Disk'),
-                            wdg.Text('Swap'),
                             wdg.Text('Memory'),
                         ])),
                         wdg.Pile([
                             self.temperature_bar,
                             self.load_bar,
                             self.disk_bar,
-                            self.swap_bar,
                             self.memory_bar,
                         ]),
                     ], dividechars=1)
@@ -290,7 +279,6 @@ class SlaveStatsBox(wdg.WidgetWrap):
         if not state.stats:
             self.clock_label.set_text('-')
             self.disk_bar.update(())
-            self.swap_bar.update(())
             self.memory_bar.update(())
             self.load_bar.update(())
             self.temperature_bar.update(())
@@ -298,10 +286,8 @@ class SlaveStatsBox(wdg.WidgetWrap):
             self.clock_label.set_text(format_timedelta(state.clock_skew))
             latest = state.stats[-1]
             self.disk_bar.maximum = latest.disk_size
-            self.swap_bar.maximum = latest.swap_size
             self.memory_bar.maximum = latest.mem_size
             self.disk_bar.update(invert(state.stats, 'disk_free', 'disk_size'))
-            self.swap_bar.update(invert(state.stats, 'swap_free', 'swap_size'))
             self.memory_bar.update(invert(state.stats, 'mem_free', 'mem_size'))
             self.load_bar.update(extract(state.stats, 'load_average'))
             self.temperature_bar.update(extract(state.stats, 'cpu_temp'))

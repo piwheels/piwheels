@@ -164,7 +164,6 @@ def test_master_stats_box():
                      archive_size=4 * TB, archive_free=300 * GB)))
     assert label(box.disk_bar).endswith(' 50 GB free / 1.0 TB')
     assert label(box.memory_bar).endswith(' 1.0 GB free / 4.0 GB')
-    assert label(box.swap_bar).endswith(' 2.0 GB free / 2.0 GB')
     assert label(box.archive_bar).endswith(' 300 GB free / 4.0 TB')
 
 
