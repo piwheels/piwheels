@@ -120,7 +120,8 @@ write access to the output directory.
             '--archive-dir', metavar='PATH', default=None,
             help="The archive's web root (the directory containing its "
             "\"simple\" directory) on the archive server's mount; if not "
-            "given, the automatic archiving task is disabled")
+            "given, the automatic archiving task is disabled, and deleting "
+            "a package or version only deletes its files from the master")
         parser.add_argument(
             '--archive-threshold', metavar='N', type=int, default=10,
             help="Files whose builds received fewer than this many downloads "

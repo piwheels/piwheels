@@ -49,6 +49,7 @@ import simplejson as json
 import requests
 
 from .. import const, protocols, tasks, transport
+from ..archive import archive_mounted
 from ..format import format_size
 from ..states import mkdir_override_symlink, MasterStats
 from ..build_logs import get_log_file_path, get_log_url
@@ -87,6 +88,10 @@ class TheScribe(tasks.PauseableTask):
     def __init__(self, config):
         super().__init__(config)
         self.output_path = Path(config.output_path)
+        if config.archive_dir is None:
+            self.archive_dir = None
+        else:
+            self.archive_dir = Path(config.archive_dir)
         scribe_queue = self.socket(
             transport.REP, protocol=protocols.the_scribe)
         scribe_queue.hwm = 100
@@ -663,24 +668,20 @@ class TheScribe(tasks.PauseableTask):
         proj_dir = self.output_path / 'project' / package
         proj_json_dir = proj_dir / 'json'
 
-        files = {pkg_dir / f for f in self.db.get_package_files(package)}
-        files |= {
+        # delete every known wheel file (wherever it lives), then the HTML
+        # files and JSON file
+        archive_pkg_dir = self.delete_files(
+            package, self.db.get_package_files(package))
+        for file_path in (
             pkg_dir / 'index.html',
             proj_dir / 'index.html',
             proj_json_dir / 'index.json',
-        }
-
-        # try to delete every known wheel file, the HTML files and JSON file
-        for file_path in files:
+        ):
             try:
                 file_path.unlink()
                 self.logger.debug('file deleted: %s', file_path)
             except FileNotFoundError:
                 self.logger.error('file not found: %s', file_path)
-
-            if file_path.suffix == '.whl':
-                metadata_file = file_path.with_suffix('.whl.metadata')
-                metadata_file.unlink(missing_ok=True)
 
         for dir_path in (pkg_dir, proj_json_dir, proj_dir):
             try:
@@ -688,32 +689,82 @@ class TheScribe(tasks.PauseableTask):
             except OSError as e:
                 self.logger.error('failed to remove directory %s: %s',
                                   dir_path, repr(e))
+        if archive_pkg_dir is not None:
+            # The archive only holds the package's directory if some of its
+            # files were archived
+            try:
+                archive_pkg_dir.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                self.logger.error('failed to remove directory %s: %s',
+                                  archive_pkg_dir, repr(e))
 
     def delete_files(self, package, filenames):
         """
-        Attempts to remove the specified wheel *filenames* of *package*. This
-        is used when builds are removed but the package (or version) remains,
-        so the database no longer knows which files belonged to them; the
-        caller must gather the *filenames* before removing the builds.
+        Attempts to remove the specified wheel *filenames* of *package*, along
+        with their ``.metadata`` files, from the master and (if
+        ``--archive-dir`` is configured) the archive.
+
+        This is also used when builds are removed but the package (or
+        version) remains; the database then no longer knows which files
+        belonged to them, so the caller must gather the *filenames* before
+        removing the builds.
+
+        The database records where each file lives, but a file may also have
+        been left in both places (e.g. by an interrupted archive run), so
+        both are checked. If the archive is configured but not mounted, files
+        not found on the master can't be deleted; these are logged as an
+        error so they can be removed manually later.
 
         :param str package:
             The name of the package to delete files for.
 
-        :param list filenames:
+        :param filenames:
             The names of the files to delete.
+
+        :return:
+            The package's directory on the archive, if the archive is
+            configured and mounted, or :data:`None` otherwise.
         """
         self.logger.info('deleting %d files for package %s',
                          len(filenames), package)
-        pkg_dir = self.output_path / 'simple' / package
-        for filename in filenames:
-            file_path = pkg_dir / filename
-            try:
-                file_path.unlink()
-                self.logger.info('File deleted: %s', filename)
-            except FileNotFoundError:
-                self.logger.error('File not found: %s', filename)
-            if file_path.suffix == '.whl':
-                file_path.with_suffix('.whl.metadata').unlink(missing_ok=True)
+        pkg_dirs = [self.output_path / 'simple' / package]
+        archive_pkg_dir = None
+        archive_unavailable = False
+        if self.archive_dir is not None:
+            if archive_mounted(self.archive_dir, self.output_path):
+                archive_pkg_dir = self.archive_dir / 'simple' / package
+                pkg_dirs.append(archive_pkg_dir)
+            else:
+                archive_unavailable = True
+        not_found = []
+        for filename in sorted(filenames):
+            found = False
+            for pkg_dir in pkg_dirs:
+                file_path = pkg_dir / filename
+                try:
+                    file_path.unlink()
+                except FileNotFoundError:
+                    pass
+                else:
+                    found = True
+                    self.logger.info('File deleted: %s', file_path)
+                file_path.with_name(filename + '.metadata').unlink(
+                    missing_ok=True)
+            if not found:
+                not_found.append(filename)
+        if not_found:
+            if archive_unavailable:
+                self.logger.error(
+                    'archive %s is not mounted; %d files for %s not found on '
+                    'the master may remain on the archive: %s',
+                    self.archive_dir, len(not_found), package,
+                    ', '.join(not_found))
+            else:
+                for filename in not_found:
+                    self.logger.error('File not found: %s', filename)
+        return archive_pkg_dir
 
     def delete_version(self, package, version):
         """

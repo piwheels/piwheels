@@ -77,7 +77,8 @@ Description
     The archive's web root (the directory containing its ``simple``
     directory) on the archive server's mount, e.g.
     :file:`/home/piwheels/archive/www`. If not given, the automatic archiving
-    task is disabled; see :doc:`archive`
+    task is disabled, and deleting a package or version only deletes its
+    files from the master; see :doc:`archive`
 
 .. option:: --archive-threshold N
 
