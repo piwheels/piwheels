@@ -346,8 +346,6 @@ class MrChase(tasks.PauseableTask):
                 msg = 'DELPKGBLD'
         else:
             self.logger.info('deleting package %s', package)
-            # FKs will take care of removing builds here
-            self.db.delete_package(package)
             msg = 'DELPKG'
         if msg == 'SKIPPKG':
             # Skipping only prevents future builds; the package and its
@@ -363,6 +361,12 @@ class MrChase(tasks.PauseableTask):
         self.skip_queue.send_msg('DELPKG', package)
         self.web_queue.recv_msg()
         self.skip_queue.recv_msg()
+        if msg == 'DELPKG':
+            # Only delete the package once TheScribe has removed its files
+            # and pages, as it looks up the package's files and aliases in
+            # the database to do so. FKs will take care of removing builds
+            # here
+            self.db.delete_package(package)
         return 'DONE', msg
 
     def do_remove_version(self, state):
@@ -413,7 +417,6 @@ class MrChase(tasks.PauseableTask):
                 msg = 'DELVERBLD'
         else:
             self.logger.info('removing %s %s', package, version)
-            self.db.delete_version(package, version)
             msg = 'DELVER'
         if msg in ('SKIPVER', 'DELVER', 'DELVERBLD'):
             if msg == 'SKIPVER':
@@ -429,6 +432,10 @@ class MrChase(tasks.PauseableTask):
             self.skip_queue.send_msg('DELVER', [package, version])
             self.web_queue.recv_msg()
             self.skip_queue.recv_msg()
+        if msg == 'DELVER':
+            # As above, only delete the version once TheScribe has looked up
+            # (and deleted) its files
+            self.db.delete_version(package, version)
         return 'DONE', msg
 
     def do_rebuild(self, state):
