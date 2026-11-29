@@ -20,7 +20,7 @@ CREATE TABLE configuration (
     CONSTRAINT config_pk PRIMARY KEY (id)
 );
 
-INSERT INTO configuration(id, version) VALUES (1, '0.28');
+INSERT INTO configuration(id, version) VALUES (1, '0.29');
 GRANT SELECT ON configuration TO {username};
 
 -- packages
@@ -240,6 +240,24 @@ CREATE TABLE downloads (
 CREATE INDEX downloads_files ON downloads(filename);
 CREATE INDEX downloads_accessed_at ON downloads(accessed_at DESC);
 GRANT SELECT ON downloads TO {username};
+
+-- downloads_by_month
+-------------------------------------------------------------------------------
+-- The "downloads_by_month" table holds the total number of rows in
+-- "downloads" for each complete month (month is the first day of the
+-- month, in UTC). It's maintained by get_initial_statistics() so that the
+-- all-time download count doesn't require counting the entire downloads
+-- table.
+-------------------------------------------------------------------------------
+
+CREATE TABLE downloads_by_month (
+    month   DATE NOT NULL,
+    total   BIGINT NOT NULL,
+
+    CONSTRAINT downloads_by_month_pk PRIMARY KEY (month)
+);
+
+GRANT SELECT ON downloads_by_month TO {username};
 
 -- metadata_downloads
 -------------------------------------------------------------------------------
@@ -1654,23 +1672,58 @@ GRANT EXECUTE ON FUNCTION get_build_queue(INTEGER) TO {username};
 
 -- get_initial_statistics()
 -------------------------------------------------------------------------------
--- Returns a set of statistics used to initialize the big brother process. This
--- query is necessarily unbounded and may take a very long time to run (several
--- minutes).
+-- Returns a set of statistics used to initialize the big brother process.
+-- The all-time download count is the sum of the stored totals in
+-- downloads_by_month for complete months, plus a count of the (indexed)
+-- downloads since. Any complete months not yet stored are counted and stored
+-- first; normally that's at most one month, but the first call on an empty
+-- downloads_by_month counts the entire downloads table.
 -------------------------------------------------------------------------------
 
 CREATE FUNCTION get_initial_statistics()
     RETURNS TABLE(
         downloads_all          BIGINT
     )
-    LANGUAGE SQL
+    LANGUAGE plpgsql
     RETURNS NULL ON NULL INPUT
     SECURITY DEFINER
     SET search_path = public, pg_temp
 AS $sql$
-    SELECT
-        COUNT(*) AS downloads_all
-    FROM downloads;
+DECLARE
+    -- A month is only treated as complete (and its total stored) once it's
+    -- been over for a day, to allow for log entries that arrive late
+    complete_before TIMESTAMP := date_trunc('month',
+        CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 day');
+    stored_until TIMESTAMP;
+BEGIN
+    SELECT MAX(dbm.month) + INTERVAL '1 month'
+    INTO stored_until
+    FROM downloads_by_month dbm;
+    IF stored_until IS NULL THEN
+        SELECT date_trunc('month', MIN(d.accessed_at))
+        INTO stored_until
+        FROM downloads d;
+    END IF;
+    IF stored_until < complete_before THEN
+        INSERT INTO downloads_by_month (month, total)
+        SELECT date_trunc('month', d.accessed_at)::DATE, COUNT(*)
+        FROM downloads d
+        WHERE d.accessed_at >= stored_until
+        AND d.accessed_at < complete_before
+        GROUP BY 1
+        ON CONFLICT (month) DO NOTHING;
+    END IF;
+    RETURN QUERY
+    SELECT (
+        SELECT COALESCE(SUM(dbm.total), 0)
+        FROM downloads_by_month dbm
+        WHERE dbm.month < complete_before
+    )::BIGINT + (
+        SELECT COUNT(*)
+        FROM downloads d
+        WHERE d.accessed_at >= complete_before
+    );
+END;
 $sql$;
 
 REVOKE ALL ON FUNCTION get_initial_statistics() FROM PUBLIC;

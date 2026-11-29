@@ -27,7 +27,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -482,3 +482,43 @@ def test_archive_candidates_timeout(db_intf, db, with_files):
         0, timedelta(minutes=10)) == []
     # The timeout is local to the query's transaction
     assert db_intf._conn.scalar("SHOW statement_timeout") == '0'
+
+
+def test_get_initial_statistics_empty(db_intf, db, with_schema):
+    assert db_intf.get_initial_statistics() == {'downloads_all': 0}
+    assert list(db.execute("SELECT * FROM downloads_by_month")) == []
+
+
+def test_get_initial_statistics(db_intf, db, with_schema):
+    def add_download(accessed_at):
+        with db.begin():
+            db.execute(
+                "INSERT INTO downloads (filename, accessed_by, accessed_at) "
+                "VALUES ('foo-0.1-py3-none-any.whl', '192.168.0.1', "
+                + accessed_at + ")")
+    add_download("'2025-01-15 12:00:00'")
+    add_download("'2025-01-31 23:59:59'")
+    add_download("'2025-03-01 00:00:00'")
+    add_download("CURRENT_TIMESTAMP AT TIME ZONE 'UTC'")
+
+    assert db_intf.get_initial_statistics() == {'downloads_all': 4}
+    # Complete months are stored (months with no downloads aren't); the
+    # current month isn't
+    stored = dict(list(db.execute(
+        "SELECT month, total FROM downloads_by_month")))
+    assert stored[date(2025, 1, 1)] == 2
+    assert stored[date(2025, 3, 1)] == 1
+    assert date(2025, 2, 1) not in stored
+    assert sum(stored.values()) == 3
+
+    # Subsequent calls use the stored totals rather than re-counting them,
+    # and pick up new downloads in the current month
+    add_download("CURRENT_TIMESTAMP AT TIME ZONE 'UTC'")
+    assert db_intf.get_initial_statistics() == {'downloads_all': 5}
+    assert dict(list(db.execute(
+        "SELECT month, total FROM downloads_by_month"))) == stored
+    with db.begin():
+        db.execute(
+            "UPDATE downloads_by_month SET total = 100 "
+            "WHERE month = '2025-01-01'")
+    assert db_intf.get_initial_statistics() == {'downloads_all': 103}
