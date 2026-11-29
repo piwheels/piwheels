@@ -338,24 +338,35 @@ class MrChase(tasks.PauseableTask):
                 msg = 'SKIPPKG'
             if builds:
                 self.logger.info('deleting all builds for package %s', package)
+                # The files' records go with their builds, so gather their
+                # names first for TheScribe to delete
+                filenames = sorted(self.db.get_package_files(package))
                 for version in self.db.get_project_data(package)['releases']:
                     self.db.delete_build(package, version)
                 msg = 'DELPKGBLD'
         else:
             self.logger.info('deleting package %s', package)
-            # FKs will take care of removing builds here
-            self.db.delete_package(package)
             msg = 'DELPKG'
         if msg == 'SKIPPKG':
             # Skipping only prevents future builds; the package and its
             # existing files remain, so re-render its pages rather than
             # deleting them
             self.web_queue.send_msg('BOTH', package)
+        elif msg == 'DELPKGBLD':
+            # The package and its versions remain (to be rebuilt, or marked
+            # skipped); delete the built files and re-render its pages
+            self.web_queue.send_msg('DELFILES', [package, filenames])
         else:
             self.web_queue.send_msg('DELPKG', package)
         self.skip_queue.send_msg('DELPKG', package)
         self.web_queue.recv_msg()
         self.skip_queue.recv_msg()
+        if msg == 'DELPKG':
+            # Only delete the package once TheScribe has removed its files
+            # and pages, as it looks up the package's files and aliases in
+            # the database to do so. FKs will take care of removing builds
+            # here
+            self.db.delete_package(package)
         return 'DONE', msg
 
     def do_remove_version(self, state):
@@ -400,22 +411,31 @@ class MrChase(tasks.PauseableTask):
                 msg = 'YANKVER'
             if builds:
                 self.logger.info('deleting all builds for %s %s', package, version)
+                # As above, gather the files' names before their records go
+                filenames = sorted(self.db.get_version_files(package, version))
                 self.db.delete_build(package, version)
                 msg = 'DELVERBLD'
         else:
             self.logger.info('removing %s %s', package, version)
-            self.db.delete_version(package, version)
             msg = 'DELVER'
         if msg in ('SKIPVER', 'DELVER', 'DELVERBLD'):
             if msg == 'SKIPVER':
                 # As with packages, skipping a version keeps its files;
                 # re-render the pages instead of deleting them
                 self.web_queue.send_msg('BOTH', package)
+            elif msg == 'DELVERBLD':
+                # The version remains (to be rebuilt, or marked skipped);
+                # delete its built files and re-render the pages
+                self.web_queue.send_msg('DELFILES', [package, filenames])
             else:
                 self.web_queue.send_msg('DELVER', [package, version])
             self.skip_queue.send_msg('DELVER', [package, version])
             self.web_queue.recv_msg()
             self.skip_queue.recv_msg()
+        if msg == 'DELVER':
+            # As above, only delete the version once TheScribe has looked up
+            # (and deleted) its files
+            self.db.delete_version(package, version)
         return 'DONE', msg
 
     def do_rebuild(self, state):

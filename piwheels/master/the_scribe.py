@@ -180,6 +180,14 @@ class TheScribe(tasks.PauseableTask):
 
         * "LOG", a request to write a build log
 
+        * "DELVER", a request to delete a version's files and remove it from
+          the package's pages
+
+        * "DELPKG", a request to delete a package's files and pages
+
+        * "DELFILES", a request to delete the specified files of a package
+          (whose builds have been removed) and re-write its pages
+
         .. note::
 
             In all handlers below, care is taken to ensure clients never see a
@@ -215,6 +223,10 @@ class TheScribe(tasks.PauseableTask):
                 self.package_cache.discard(package)
                 self.write_simple_index()
                 self.delete_package(package)
+            elif msg == 'DELFILES':
+                package, filenames = data
+                self.delete_files(package, filenames)
+                self.write_pages(package, both=True)
             queue.send_msg('DONE')
 
     def write_homepage(self, statistics):
@@ -677,6 +689,32 @@ class TheScribe(tasks.PauseableTask):
                 self.logger.error('failed to remove directory %s: %s',
                                   dir_path, repr(e))
 
+    def delete_files(self, package, filenames):
+        """
+        Attempts to remove the specified wheel *filenames* of *package*. This
+        is used when builds are removed but the package (or version) remains,
+        so the database no longer knows which files belonged to them; the
+        caller must gather the *filenames* before removing the builds.
+
+        :param str package:
+            The name of the package to delete files for.
+
+        :param list filenames:
+            The names of the files to delete.
+        """
+        self.logger.info('deleting %d files for package %s',
+                         len(filenames), package)
+        pkg_dir = self.output_path / 'simple' / package
+        for filename in filenames:
+            file_path = pkg_dir / filename
+            try:
+                file_path.unlink()
+                self.logger.info('File deleted: %s', filename)
+            except FileNotFoundError:
+                self.logger.error('File not found: %s', filename)
+            if file_path.suffix == '.whl':
+                file_path.with_suffix('.whl.metadata').unlink(missing_ok=True)
+
     def delete_version(self, package, version):
         """
         Attempts to remove any known wheel files corresponding with deleted
@@ -689,14 +727,7 @@ class TheScribe(tasks.PauseableTask):
             The version of *package* to delete files for.
         """
         self.logger.info('deleting package %s version %s', package, version)
-        pkg_dir = self.output_path / 'simple' / package
-        for file in self.db.get_version_files(package, version):
-            file_path = pkg_dir / file
-            try:
-                file_path.unlink()
-                self.logger.info('File deleted: %s', file)
-            except FileNotFoundError:
-                self.logger.error('File not found: %s', file)
+        self.delete_files(package, self.db.get_version_files(package, version))
 
     def get_latest_blog_posts(self, limit):
         """

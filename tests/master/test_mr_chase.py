@@ -557,7 +557,19 @@ def test_remove_package(db_queue, web_queue, skip_queue, task, import_queue,
     skip_queue.send('OK')
     db_queue.expect('DELPKG', bsh.package)
     db_queue.send('OK', None)
-    task.poll(0)
+    # TheScribe looks up the files to delete in the database, so it must
+    # finish before the database records are removed
+    calls = []
+    web_recv = task.web_queue.recv_msg
+    db_delete = task.db.delete_package
+    with mock.patch.object(
+            task.web_queue, 'recv_msg',
+            side_effect=lambda: (calls.append('web'), web_recv())[1]), \
+            mock.patch.object(
+                task.db, 'delete_package',
+                side_effect=lambda *args: (calls.append('db'), db_delete(*args))[1]):
+        task.poll(0)
+    assert calls == ['web', 'db']
     assert import_queue.recv_msg() == ('DONE', 'DELPKG')
     assert len(task.states) == 0
     db_queue.check()
@@ -577,7 +589,19 @@ def test_remove_version(db_queue, web_queue, skip_queue, task, import_queue,
     skip_queue.send('OK')
     db_queue.expect('DELVER', [bsh.package, bsh.version])
     db_queue.send('OK', None)
-    task.poll(0)
+    # TheScribe looks up the files to delete in the database, so it must
+    # finish before the database records are removed
+    calls = []
+    web_recv = task.web_queue.recv_msg
+    db_delete = task.db.delete_version
+    with mock.patch.object(
+            task.web_queue, 'recv_msg',
+            side_effect=lambda: (calls.append('web'), web_recv())[1]), \
+            mock.patch.object(
+                task.db, 'delete_version',
+                side_effect=lambda *args: (calls.append('db'), db_delete(*args))[1]):
+        task.poll(0)
+    assert calls == ['web', 'db']
     assert import_queue.recv_msg() == ('DONE', 'DELVER')
     assert len(task.states) == 0
     db_queue.check()
@@ -593,11 +617,13 @@ def test_remove_package_builds(db_queue, web_queue, skip_queue, task,
     import_queue.send_msg('REMPKG', [package, True, False, ''])
     db_queue.expect('PKGEXISTS', package)
     db_queue.send('OK', True)
+    db_queue.expect('PKGFILES', package)
+    db_queue.send('OK', {'foo-0.1-py3-none-any.whl': '123456abcdef'})
     db_queue.expect('PROJDATA', package)
     db_queue.send('OK', project_data)
     db_queue.expect('DELBUILD', [package, version])
     db_queue.send('OK', None)
-    web_queue.expect('DELPKG', package)
+    web_queue.expect('DELFILES', [package, ['foo-0.1-py3-none-any.whl']])
     web_queue.send('DONE')
     skip_queue.expect('DELPKG', package)
     skip_queue.send('OK')
@@ -615,12 +641,15 @@ def test_remove_version_builds(db_queue, web_queue, skip_queue, task,
     import_queue.send_msg('REMVER', [bsh.package, bsh.version, True, False, '', False])
     db_queue.expect('VEREXISTS', [bsh.package, bsh.version])
     db_queue.send('OK', True)
-    web_queue.expect('DELVER', [bsh.package, bsh.version])
+    db_queue.expect('VERFILES', [bsh.package, bsh.version])
+    filenames = sorted(fs.filename for fs in bsh.files.values())
+    db_queue.send('OK', set(filenames))
+    db_queue.expect('DELBUILD', [bsh.package, bsh.version])
+    db_queue.send('OK', None)
+    web_queue.expect('DELFILES', [bsh.package, filenames])
     web_queue.send('DONE')
     skip_queue.expect('DELVER', [bsh.package, bsh.version])
     skip_queue.send('OK')
-    db_queue.expect('DELBUILD', [bsh.package, bsh.version])
-    db_queue.send('OK', None)
     task.poll(0)
     assert import_queue.recv_msg() == ('DONE', 'DELVERBLD')
     assert len(task.states) == 0
