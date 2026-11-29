@@ -17,7 +17,10 @@ Synopsis
 .. code-block:: text
 
     piw-master [-h] [--version] [-c FILE] [-q] [-v] [-l FILE] [-d DSN]
-                    [-o PATH] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
+                    [-o PATH] [--archive-dir PATH] [--archive-threshold N]
+                    [--unarchive-threshold N] [--archive-interval HOURS]
+                    [--archive-timeout MINUTES] [--archive-min-free GB] [--unarchive-min-free GB]
+                    [--low-disk GB] [--low-disk-resume GB] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
                     [--pypi-simple URL] [--pypi-json URL] [--status-queue ADDR]
                     [--control-queue ADDR] [--import-queue ADDR]
                     [--log-queue ADDR] [--slave-queue ADDR] [--file-queue ADDR]
@@ -68,6 +71,54 @@ Description
 
     The path under which the website should be written; must be writable by the
     current user
+
+.. option:: --archive-dir PATH
+
+    The archive's web root (the directory containing its ``simple``
+    directory) on the archive server's mount, e.g.
+    :file:`/home/piwheels/archive/www`. If not given, the automatic archiving
+    task is disabled; see :doc:`archive`
+
+.. option:: --archive-threshold N
+
+    Files whose builds received fewer than this many downloads in the last
+    month are moved to the archive (default: ``10``)
+
+.. option:: --unarchive-threshold N
+
+    Archived files whose builds received more than this many downloads in
+    the last month are moved back to the master (default: ``25``)
+
+.. option:: --archive-interval HOURS
+
+    The number of hours between automatic archive runs (default: ``24``).
+    The first run happens this long after the master starts, not immediately
+
+.. option:: --archive-timeout MINUTES
+
+    Cancel the archive run's candidate queries (and abandon that run) if they
+    take longer than this (default: ``10``)
+
+.. option:: --archive-min-free GB
+
+    Stop moving files to the archive when the archive server has less than
+    this much free space (default: ``50``)
+
+.. option:: --unarchive-min-free GB
+
+    Stop moving files back from the archive when the master has less than
+    this much free space (default: ``20``)
+
+.. option:: --low-disk GB
+
+    When the output path has this much free space or less, pause building
+    (and refuse imports) until space is recovered; see :ref:`low-disk`
+    (default: ``1``)
+
+.. option:: --low-disk-resume GB
+
+    Resume building once the output path has at least this much free space
+    again (default: ``5``)
 
 .. option:: --dev-mode
 

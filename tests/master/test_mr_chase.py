@@ -912,3 +912,15 @@ def test_rebuild_unknown_package(db_queue, task, import_queue):
     task.poll(0)
     assert import_queue.recv_msg() == ('ERROR', 'unknown package foo')
     assert len(task.states) == 0
+
+
+def test_import_low_disk(task, import_queue, build_state):
+    task.logger = mock.Mock()
+    with mock.patch('piwheels.master.mr_chase.info.get_disk_stats') as stats:
+        stats.return_value = (100 * 2**30, 2**29)
+        import_queue.send_msg('IMPORT', build_state.as_message())
+        task.poll(0)
+    assert import_queue.recv_msg() == (
+        'ERROR', 'insufficient disk space on master')
+    assert task.logger.error.call_count == 1
+    assert len(task.states) == 0

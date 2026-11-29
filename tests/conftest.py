@@ -469,6 +469,8 @@ def master_config(request, tmpdir):
     config.import_queue = 'inproc://tests-imports'
     config.log_queue = 'inproc://tests-logger'
     config.stats_queue = 'inproc://tests-stats'
+    config.low_disk = 1
+    config.low_disk_resume = 5
     return config
 
 

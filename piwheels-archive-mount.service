@@ -1,0 +1,36 @@
+[Unit]
+Description=sshfs mount of the piwheels archive server
+Wants=network-online.target
+After=local-fs.target network-online.target
+
+[Service]
+User=piwheels
+Group=piwheels
+# ARCHIVE_REMOTE is the remote directory containing the archive's "www"
+# directory (an empty path is the remote user's home), reached via the
+# piwheelsarchive entry in ~piwheels/.ssh/config.
+# ARCHIVE_MOUNT is the local mount point (owned by piwheels); pass its www
+# subdirectory (e.g. /home/piwheels/archive/www) to piw-master --archive-dir
+Environment=ARCHIVE_REMOTE=piwheelsarchive:
+Environment=ARCHIVE_MOUNT=/home/piwheels/archive
+# Clear any stale mount left behind by a previous instance ("Transport
+# endpoint is not connected")
+ExecStartPre=-/usr/bin/fusermount3 -uz ${ARCHIVE_MOUNT}
+# -f keeps sshfs in the foreground so systemd can supervise it. The
+# ServerAlive options make ssh notice a dead connection within ~45s, so
+# file operations fail rather than hang; reconnect re-establishes it
+ExecStart=/usr/bin/sshfs -f \
+  -o BatchMode=yes \
+  -o ServerAliveInterval=15 \
+  -o ServerAliveCountMax=3 \
+  -o reconnect \
+  ${ARCHIVE_REMOTE} ${ARCHIVE_MOUNT}
+# Don't report the unit as started until the mount is actually up, so units
+# ordered after it (piwheels-master) see a mounted archive
+ExecStartPost=/bin/sh -c 'for i in $$(seq 30); do mountpoint -q "$$ARCHIVE_MOUNT" && exit 0; sleep 1; done; exit 1'
+ExecStopPost=-/usr/bin/fusermount3 -uz ${ARCHIVE_MOUNT}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

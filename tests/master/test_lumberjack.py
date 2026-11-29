@@ -149,3 +149,28 @@ def test_log_summary(db_queue, log_queue, stats_queue, download_state,
     for msg, count in task.counters.items():
         assert count == 0
     assert stats_queue.recv_msg() == ('LOGDOWNLOAD', 1)
+
+
+def test_log_survives_db_failure(db_queue, log_queue, stats_queue,
+                                 download_state, task):
+    # The database goes away: entries are dropped (logged once) rather than
+    # the task dying and taking the master with it
+    for i in range(3):
+        log_queue.send_msg('LOGDOWNLOAD', list(download_state))
+        db_queue.expect('LOGDOWNLOAD', download_state)
+        db_queue.send('ERROR', 'the database system is shutting down')
+        task.poll(0)
+    db_queue.check()
+    assert task.logger.error.call_count == 1
+    assert task.dropped == 3
+    assert task.counters['LOGDOWNLOAD'] == 0
+    # ...and comes back
+    log_queue.send_msg('LOGDOWNLOAD', list(download_state))
+    db_queue.expect('LOGDOWNLOAD', download_state)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    assert task.dropped == 0
+    assert task.counters['LOGDOWNLOAD'] == 1
+    assert task.logger.warning.call_args == mock.call(
+        'database recovered; dropped %d log entries', 3)

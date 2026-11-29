@@ -52,9 +52,11 @@ from .. import (
     protocols,
     info,
 )
+from ..archive import ARCHIVE_MIN_FREE, UNARCHIVE_MIN_FREE
 from ..systemd import get_systemd
 from ..tasks import TaskQuit
 from .big_brother import BigBrother
+from .the_archivist import TheArchivist
 from .the_architect import TheArchitect
 from .the_oracle import TheOracle
 from .seraph import Seraph
@@ -86,6 +88,10 @@ class PiWheelsMaster:
         self.tasks = []
         self.slave_driver = None
         self.big_brother = None
+        # Track why the master is paused: by an operator (SLEEP from a
+        # monitor), or because the output file-system is running out of space
+        self.manual_sleep = False
+        self.low_disk = False
 
     @staticmethod
     def configure_parser():
@@ -110,6 +116,48 @@ write access to the output directory.
             '-o', '--output-path', metavar='PATH', default=const.OUTPUT_PATH,
             help="The path under which the website should be written; must be "
             "writable by the current user")
+        parser.add_argument(
+            '--archive-dir', metavar='PATH', default=None,
+            help="The archive's web root (the directory containing its "
+            "\"simple\" directory) on the archive server's mount; if not "
+            "given, the automatic archiving task is disabled")
+        parser.add_argument(
+            '--archive-threshold', metavar='N', type=int, default=10,
+            help="Files whose builds received fewer than this many downloads "
+            "in the last month are moved to the archive (default: "
+            "%(default)s)")
+        parser.add_argument(
+            '--unarchive-threshold', metavar='N', type=int, default=25,
+            help="Archived files whose builds received more than this many "
+            "downloads in the last month are moved back to the master "
+            "(default: %(default)s)")
+        parser.add_argument(
+            '--archive-interval', metavar='HOURS', type=float, default=24,
+            help="The number of hours between automatic archive runs "
+            "(default: %(default)s)")
+        parser.add_argument(
+            '--archive-timeout', metavar='MINUTES', type=float, default=10,
+            help="Cancel the archive run's candidate queries if they take "
+            "longer than this (default: %(default)s)")
+        parser.add_argument(
+            '--archive-min-free', metavar='GB', type=float,
+            default=ARCHIVE_MIN_FREE,
+            help="Stop moving files to the archive when the archive server "
+            "has less than this much free space (default: %(default)s)")
+        parser.add_argument(
+            '--unarchive-min-free', metavar='GB', type=float,
+            default=UNARCHIVE_MIN_FREE,
+            help="Stop moving files back from the archive when the master "
+            "has less than this much free space (default: %(default)s)")
+        parser.add_argument(
+            '--low-disk', metavar='GB', type=float, default=1,
+            help="When the output path has this much free space or less, "
+            "stop building (and importing) new files until space is "
+            "recovered (default: %(default)s)")
+        parser.add_argument(
+            '--low-disk-resume', metavar='GB', type=float, default=5,
+            help="Resume building once the output path has at least this "
+            "much free space again (default: %(default)s)")
         parser.add_argument(
             '--dev-mode', action='store_true',
             help="Run the master in development mode, which reduces some "
@@ -178,6 +226,8 @@ write access to the output directory.
         parser = self.configure_parser()
         config = parser.parse_args(args)
         config.output_path = os.path.expanduser(config.output_path)
+        if config.archive_dir is not None:
+            config.archive_dir = os.path.expanduser(config.archive_dir)
         if config.debug or config.dev_mode:
             config.log_level = logging.DEBUG
         terminal.configure_logging(config.log_level, config.log_file,
@@ -217,24 +267,26 @@ write access to the output directory.
         # would simply declare their sockets and which bound/connected to
         # which addresses at which point the master could calculate the order
         # below. Oh well ...
-        self.tasks = [
-            task(config)
-            for task in (
-                Seraph,
-                TheOracle,
-                TheOracle,
-                TheOracle,
-                Lumberjack,
-                TheScribe,
-                TheSecretary,
-                BigBrother,
-                FileJuggler,
-                SlaveDriver,
-                MrChase,
-                TheArchitect,
-                CloudGazer,
-            )
+        task_classes = [
+            Seraph,
+            TheOracle,
+            TheOracle,
+            TheOracle,
+            Lumberjack,
+            TheScribe,
+            TheSecretary,
+            BigBrother,
+            FileJuggler,
+            SlaveDriver,
+            MrChase,
+            TheArchitect,
+            CloudGazer,
         ]
+        if config.archive_dir is not None:
+            # Needs TheScribe (web_queue) already running, hence appended
+            # after it above
+            task_classes.append(TheArchivist)
+        self.tasks = [task(config) for task in task_classes]
         self.logger.info('starting tasks')
         for task in self.tasks:
             if isinstance(task, SlaveDriver):
@@ -276,6 +328,13 @@ write access to the output directory.
             self.ext_status_queue.close()
             self.logger.info('closed all queues')
             ctx.close()
+        failed = [task.name for task in self.tasks if task.failed]
+        if failed:
+            # Exit non-zero so that a supervisor (e.g. systemd with
+            # Restart=on-failure) restarts the master
+            self.logger.error('exiting after failure of %s', ', '.join(failed))
+            return 1
+        return 0
 
     def main_loop(self, systemd, config):
         """
@@ -288,25 +347,13 @@ write access to the output directory.
         poller = transport.Poller()
         poller.register(self.control_queue, transport.POLLIN)
         poller.register(self.int_status_queue, transport.POLLIN)
-        fs_force_sleep = False
         try:
             while True:
                 systemd.watchdog_ping()
                 socks = poller.poll(5)
-
-                # XXX: Hacky check. This should really be somewhere more
-                # sensible (big brother?)
-                fs = os.statvfs(config.output_path)
-                fs_free_gb = fs.f_bavail * fs.f_bsize / (1024**3)
-                if not fs_force_sleep and fs_free_gb <= 1:
-                    self.logger.warning(
-                        'Forcing sleep due to lack of disk space (%.1f GB)',
-                        fs_free_gb)
-                    self.logger.warning(
-                        'Wake-up must be performed from monitor (or restart)')
-                    fs_force_sleep = True
-                    self.do_sleep(None)
-
+                # XXX: This should really be somewhere more sensible (big
+                # brother?)
+                self.check_disk_space(config)
                 if self.int_status_queue in socks:
                     self.broadcast_status()
                 if self.control_queue in socks:
@@ -327,6 +374,52 @@ write access to the output directory.
         finally:
             poller.unregister(self.int_status_queue)
             poller.unregister(self.control_queue)
+
+    def check_disk_space(self, config):
+        """
+        Enter or leave "low disk" mode according to the free space on the
+        output path. In low disk mode only the tasks that cause new files to
+        be written (those with :attr:`~piwheels.tasks.Task.pause_on_low_disk`
+        set) are paused, along with the build slaves. Everything else, in
+        particular :class:`TheArchivist` (which can free space) and the tasks
+        it relies upon to rewrite index pages, keeps running.
+
+        The mode is left automatically once free space recovers to
+        ``--low-disk-resume`` GB, unless an operator has put the master to
+        sleep in the meantime.
+        """
+        _, free = info.get_disk_stats(config.output_path)
+        free_gb = free / 2**30
+        if not self.low_disk and free_gb <= config.low_disk:
+            self.low_disk = True
+            self.logger.warning(
+                'pausing builds due to lack of disk space (%.1f GB)', free_gb)
+            if not self.manual_sleep:
+                self.pause_low_disk_tasks()
+        elif self.low_disk and free_gb >= config.low_disk_resume:
+            self.low_disk = False
+            self.logger.warning(
+                'resuming builds; disk space recovered (%.1f GB)', free_gb)
+            if not self.manual_sleep:
+                self.resume_low_disk_tasks()
+
+    def pause_low_disk_tasks(self):
+        """
+        Pause the tasks that write new files, and all build slaves.
+        """
+        for task in self.tasks:
+            if task.pause_on_low_disk:
+                task.pause()
+        self.slave_driver.sleep_slave(None)
+
+    def resume_low_disk_tasks(self):
+        """
+        Resume the tasks paused by :meth:`pause_low_disk_tasks`.
+        """
+        for task in self.tasks:
+            if task.pause_on_low_disk:
+                task.resume()
+        self.slave_driver.wake_slave(None)
 
     def broadcast_status(self):
         """
@@ -374,6 +467,7 @@ write access to the output directory.
         """
         if slave_id is None:
             self.logger.warning('sleeping all slaves and master')
+            self.manual_sleep = True
             for task in self.tasks:
                 task.pause()
         else:
@@ -387,6 +481,16 @@ write access to the output directory.
         operations.
         """
         if slave_id is None:
+            self.manual_sleep = False
+            if self.low_disk:
+                # Wake everything except the tasks that would fill the disk
+                self.logger.warning(
+                    'waking master; builds remain paused due to lack of '
+                    'disk space')
+                for task in self.tasks:
+                    if not task.pause_on_low_disk:
+                        task.resume()
+                return
             self.logger.warning('waking all slaves and master')
             for task in self.tasks:
                 task.resume()

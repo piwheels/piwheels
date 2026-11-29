@@ -49,6 +49,7 @@ class TheArchitect(tasks.PauseableTask):
     the results to :class:`~.slave_driver.SlaveDriver` to sort out.
     """
     name = 'master.the_architect'
+    pause_on_low_disk = True
 
     def __init__(self, config):
         super().__init__(config)

@@ -70,6 +70,8 @@ class Lumberjack(tasks.PauseableTask):
             'LOGPAGE':              (PageState,             self.db.log_page,              'page hits'),
         }
         self.counters = {msg: 0 for msg in self.access_handlers}
+        # Log entries dropped because the database couldn't record them
+        self.dropped = 0
         self.every(timedelta(minutes=1), self.log_counters)
 
     def close(self):
@@ -101,5 +103,22 @@ class Lumberjack(tasks.PauseableTask):
             self.logger.error(str(e))
         else:
             state_cls, handler, label = self.access_handlers[msg]
-            handler(state_cls.from_message(data))
-            self.counters[msg] += 1
+            try:
+                handler(state_cls.from_message(data))
+            except IOError as e:
+                # The database is unavailable (e.g. restarting); drop the
+                # entry rather than taking down the whole master. Log entries
+                # are already best-effort (piw-logger --drop), and logging
+                # every one during an outage would flood the journal
+                if not self.dropped:
+                    self.logger.error(
+                        'failed to log %s; dropping log entries until the '
+                        'database recovers: %s', label, e)
+                self.dropped += 1
+            else:
+                if self.dropped:
+                    self.logger.warning(
+                        'database recovered; dropped %d log entries',
+                        self.dropped)
+                    self.dropped = 0
+                self.counters[msg] += 1

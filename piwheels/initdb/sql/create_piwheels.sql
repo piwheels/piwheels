@@ -20,7 +20,7 @@ CREATE TABLE configuration (
     CONSTRAINT config_pk PRIMARY KEY (id)
 );
 
-INSERT INTO configuration(id, version) VALUES (1, '0.27');
+INSERT INTO configuration(id, version) VALUES (1, '0.29');
 GRANT SELECT ON configuration TO {username};
 
 -- packages
@@ -240,6 +240,24 @@ CREATE TABLE downloads (
 CREATE INDEX downloads_files ON downloads(filename);
 CREATE INDEX downloads_accessed_at ON downloads(accessed_at DESC);
 GRANT SELECT ON downloads TO {username};
+
+-- downloads_by_month
+-------------------------------------------------------------------------------
+-- The "downloads_by_month" table holds the total number of rows in
+-- "downloads" for each complete month (month is the first day of the
+-- month, in UTC). It's maintained by get_initial_statistics() so that the
+-- all-time download count doesn't require counting the entire downloads
+-- table.
+-------------------------------------------------------------------------------
+
+CREATE TABLE downloads_by_month (
+    month   DATE NOT NULL,
+    total   BIGINT NOT NULL,
+
+    CONSTRAINT downloads_by_month_pk PRIMARY KEY (month)
+);
+
+GRANT SELECT ON downloads_by_month TO {username};
 
 -- metadata_downloads
 -------------------------------------------------------------------------------
@@ -1438,6 +1456,111 @@ $sql$;
 REVOKE ALL ON FUNCTION mark_package_files_deleted(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION mark_package_files_deleted(TEXT) TO {username};
 
+-- get_archive_candidates(source_location, max_downloads)
+-------------------------------------------------------------------------------
+-- Returns the (package, filename) of every file currently at
+-- *source_location* whose build received fewer than *max_downloads*
+-- downloads in the last month; these are candidates for moving to the
+-- archive.
+-------------------------------------------------------------------------------
+
+CREATE FUNCTION get_archive_candidates(source_location VARCHAR(100), max_downloads INTEGER)
+    RETURNS TABLE(package TEXT, filename TEXT)
+    LANGUAGE SQL
+    RETURNS NULL ON NULL INPUT
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+AS $sql$
+    WITH downloads_per_build AS (
+        SELECT
+            b.build_id,
+            COUNT(d.accessed_at) AS download_count
+        FROM builds b
+        JOIN files f USING (build_id)
+        LEFT JOIN downloads d
+            ON d.filename = f.filename
+            AND d.accessed_at > CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 month'
+        WHERE f.location = source_location
+        AND f.deleted_at IS NULL
+        GROUP BY b.build_id
+    )
+    SELECT b.package, f.filename
+    FROM files f
+    JOIN builds b USING (build_id)
+    JOIN downloads_per_build dpb USING (build_id)
+    WHERE dpb.download_count < max_downloads
+    AND f.location = source_location
+    AND f.deleted_at IS NULL
+    ORDER BY b.package, f.filename;
+$sql$;
+
+REVOKE ALL ON FUNCTION get_archive_candidates(VARCHAR, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_archive_candidates(VARCHAR, INTEGER) TO {username};
+
+-- get_unarchive_candidates(source_location, min_downloads)
+-------------------------------------------------------------------------------
+-- Returns the (package, filename) of every file currently at
+-- *source_location* whose build received more than *min_downloads*
+-- downloads in the last month; these are candidates for moving back from
+-- the archive.
+-------------------------------------------------------------------------------
+
+CREATE FUNCTION get_unarchive_candidates(source_location VARCHAR(100), min_downloads INTEGER)
+    RETURNS TABLE(package TEXT, filename TEXT)
+    LANGUAGE SQL
+    RETURNS NULL ON NULL INPUT
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+AS $sql$
+    WITH downloads_per_build AS (
+        SELECT
+            b.build_id,
+            COUNT(d.accessed_at) AS download_count
+        FROM builds b
+        JOIN files f USING (build_id)
+        LEFT JOIN downloads d
+            ON d.filename = f.filename
+            AND d.accessed_at > CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 month'
+        WHERE f.location = source_location
+        AND f.deleted_at IS NULL
+        GROUP BY b.build_id
+    )
+    SELECT b.package, f.filename
+    FROM files f
+    JOIN builds b USING (build_id)
+    JOIN downloads_per_build dpb USING (build_id)
+    WHERE dpb.download_count > min_downloads
+    AND f.location = source_location
+    AND f.deleted_at IS NULL
+    ORDER BY b.package, f.filename;
+$sql$;
+
+REVOKE ALL ON FUNCTION get_unarchive_candidates(VARCHAR, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_unarchive_candidates(VARCHAR, INTEGER) TO {username};
+
+-- set_files_location(filenames, new_location)
+-------------------------------------------------------------------------------
+-- Updates the "location" of every file named in *filenames* to
+-- *new_location*; used once files have been physically copied between the
+-- master and the archive server.
+-------------------------------------------------------------------------------
+
+CREATE FUNCTION set_files_location(filenames TEXT[], new_location VARCHAR(100))
+    RETURNS VOID
+    LANGUAGE SQL
+    CALLED ON NULL INPUT
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+AS $sql$
+    UPDATE files
+    SET location = new_location
+    WHERE filename = ANY(filenames)
+    AND deleted_at IS NULL;
+$sql$;
+
+REVOKE ALL ON FUNCTION set_files_location(TEXT[], VARCHAR) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION set_files_location(TEXT[], VARCHAR) TO {username};
+
 -- test_package(package)
 -------------------------------------------------------------------------------
 -- Tests *package* exists as a row in the *packages* table, regardless of
@@ -1549,23 +1672,58 @@ GRANT EXECUTE ON FUNCTION get_build_queue(INTEGER) TO {username};
 
 -- get_initial_statistics()
 -------------------------------------------------------------------------------
--- Returns a set of statistics used to initialize the big brother process. This
--- query is necessarily unbounded and may take a very long time to run (several
--- minutes).
+-- Returns a set of statistics used to initialize the big brother process.
+-- The all-time download count is the sum of the stored totals in
+-- downloads_by_month for complete months, plus a count of the (indexed)
+-- downloads since. Any complete months not yet stored are counted and stored
+-- first; normally that's at most one month, but the first call on an empty
+-- downloads_by_month counts the entire downloads table.
 -------------------------------------------------------------------------------
 
 CREATE FUNCTION get_initial_statistics()
     RETURNS TABLE(
         downloads_all          BIGINT
     )
-    LANGUAGE SQL
+    LANGUAGE plpgsql
     RETURNS NULL ON NULL INPUT
     SECURITY DEFINER
     SET search_path = public, pg_temp
 AS $sql$
-    SELECT
-        COUNT(*) AS downloads_all
-    FROM downloads;
+DECLARE
+    -- A month is only treated as complete (and its total stored) once it's
+    -- been over for a day, to allow for log entries that arrive late
+    complete_before TIMESTAMP := date_trunc('month',
+        CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 day');
+    stored_until TIMESTAMP;
+BEGIN
+    SELECT MAX(dbm.month) + INTERVAL '1 month'
+    INTO stored_until
+    FROM downloads_by_month dbm;
+    IF stored_until IS NULL THEN
+        SELECT date_trunc('month', MIN(d.accessed_at))
+        INTO stored_until
+        FROM downloads d;
+    END IF;
+    IF stored_until < complete_before THEN
+        INSERT INTO downloads_by_month (month, total)
+        SELECT date_trunc('month', d.accessed_at)::DATE, COUNT(*)
+        FROM downloads d
+        WHERE d.accessed_at >= stored_until
+        AND d.accessed_at < complete_before
+        GROUP BY 1
+        ON CONFLICT (month) DO NOTHING;
+    END IF;
+    RETURN QUERY
+    SELECT (
+        SELECT COALESCE(SUM(dbm.total), 0)
+        FROM downloads_by_month dbm
+        WHERE dbm.month < complete_before
+    )::BIGINT + (
+        SELECT COUNT(*)
+        FROM downloads d
+        WHERE d.accessed_at >= complete_before
+    );
+END;
 $sql$;
 
 REVOKE ALL ON FUNCTION get_initial_statistics() FROM PUBLIC;
