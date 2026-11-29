@@ -16,7 +16,8 @@ Synopsis
 .. code-block:: text
 
     piw-slave [-h] [--version] [-c FILE] [-q] [-v] [-l FILE] [--debug]
-              [-m HOST] [-t DURATION] [-d DIR] [-L STR]
+              [-m HOST] [-t DURATION] [-d DIR] [-L STR] [--low-disk GB]
+              [--low-disk-resume GB]
 
 
 Description
@@ -68,6 +69,41 @@ Description
 
     The label to transmit to the master identifying this build slave (default:
     the local hostname)
+
+.. option:: --low-disk GB
+
+    Stop requesting builds, and disconnect from the master, when the build
+    directory (:option:`--dir`) or home directory has this many GB free or
+    less (default: 1); see :ref:`slave-low-disk`
+
+.. option:: --low-disk-resume GB
+
+    After disconnecting due to low disk space, reconnect to the master once
+    at least this many GB are free (default: 2). This must not be less than
+    :option:`--low-disk`
+
+
+.. _slave-low-disk:
+
+Low disk space
+==============
+
+Before asking the master for a build, the slave checks the free space on its
+build directory and its home directory (where build tools such as cargo keep
+their caches). The check happens after the previous build's files have been
+cleaned up, so a single build that fills the disk simply fails as usual; it's
+space used *outside* builds that stops the slave.
+
+If either has :option:`--low-disk` GB free or less, the slave logs an error,
+says goodbye to the master (so it disappears from :doc:`piw-monitor
+<monitor>` rather than lingering as a stale entry), and waits. While waiting
+it keeps the systemd watchdog happy, and ``systemctl status piwheels-slave``
+shows the current free space. Once at least :option:`--low-disk-resume` GB
+are free, it reconnects to the master and carries on. The same check is made
+when the slave starts.
+
+The machine itself stays up, so you can log in to find out what's using the
+space.
 
 
 Deployment

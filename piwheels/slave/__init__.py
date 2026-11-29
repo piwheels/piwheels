@@ -65,6 +65,10 @@ class TerminateTimeout(IOError):
     "Exception raised when a build fails to terminate in a reasonable time."
 
 
+class LowDiskSpace(Exception):
+    "Exception raised when the slave has too little disk space to build."
+
+
 class PiWheelsSlave:
     """
     This is the main class for the :program:`piw-slave` script. It connects
@@ -112,7 +116,19 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
             '-L', '--label', metavar='STR', default=socket.gethostname(),
             help="The label to transmit to the master identifying this "
             "build slave (default: %(default)s)")
+        parser.add_argument(
+            '--low-disk', metavar='GB', type=float, default=1,
+            help="Stop requesting builds, and disconnect from the master, "
+            "when the build directory or home directory has this many GB "
+            "free or less (default: %(default)s)")
+        parser.add_argument(
+            '--low-disk-resume', metavar='GB', type=float, default=2,
+            help="After disconnecting due to low disk space, reconnect to "
+            "the master once at least this many GB are free (default: "
+            "%(default)s)")
         self.config = parser.parse_args(args)
+        if self.config.low_disk_resume < self.config.low_disk:
+            parser.error('--low-disk-resume must not be less than --low-disk')
         if self.config.debug:
             self.config.log_level = logging.DEBUG
         terminal.configure_logging(self.config.log_level, self.config.log_file)
@@ -129,7 +145,14 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
         ctx = transport.Context()
         queue = None
         try:
+            low_disk = self.disk_space_low()
             while True:
+                if low_disk:
+                    # Tell systemd we've started (so it doesn't time out
+                    # waiting for us) before waiting for space
+                    self.systemd.ready()
+                    self.wait_for_disk_space()
+                    low_disk = False
                 queue = ctx.socket(
                     transport.REQ, protocol=reversed(protocols.slave_driver),
                     logger=self.logger)
@@ -144,14 +167,23 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
                     self.systemd.reloading()
                     self.logger.warning('Resetting connection')
                     queue.close(linger=1)
+                except LowDiskSpace:
+                    # Disconnect so the master forgets us (rather than
+                    # leaving a stale entry until it times out); we'll say
+                    # HELLO again once there's space to build
+                    low_disk = True
+                    queue.send_msg('BYE')
+                    queue.close()
+                    queue = None
                 finally:
                     self.clean_up_build()
         except SystemExit:
             self.logger.warning('Shutting down on SIGTERM')
         finally:
             self.systemd.stopping()
-            queue.send_msg('BYE')
-            queue.close()
+            if queue is not None:
+                queue.send_msg('BYE')
+                queue.close()
             ctx.close()
 
     # A general note about the design of the slave: the build slave is
@@ -215,6 +247,67 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
                 # Always set self.builder to None to ensure we don't re-try
                 self.builder = None
 
+    def get_disk_free(self):
+        """
+        Returns a tuple of (*path*, *free*) for whichever of the build
+        directory and the home directory (where build tools such as cargo
+        keep their caches) has the least free space, in bytes.
+        """
+        paths = {}
+        for path in (self.config.dir, os.path.expanduser('~')):
+            # Only check each file-system once
+            paths.setdefault(os.stat(path).st_dev, path)
+        return min(
+            ((path, info.get_disk_stats(path)[1]) for path in paths.values()),
+            key=lambda item: item[1])
+
+    def disk_space_low(self):
+        """
+        Returns :data:`True`, after logging an error, if the build directory
+        or home directory has ``--low-disk`` GB free or less.
+        """
+        path, free = self.get_disk_free()
+        if free / 2**30 <= self.config.low_disk:
+            self.logger.error(
+                'Low disk space: %.1f GB free on %s (minimum %s GB); '
+                'disconnecting until %s GB are free',
+                free / 2**30, path, self.config.low_disk,
+                self.config.low_disk_resume)
+            return True
+        return False
+
+    def wait_for_disk_space(self, interval=60):
+        """
+        Wait, while keeping the systemd watchdog happy, until the build
+        directory and home directory both have at least ``--low-disk-resume``
+        GB free.
+        """
+        while True:
+            path, free = self.get_disk_free()
+            if free / 2**30 >= self.config.low_disk_resume:
+                break
+            self.systemd.notify(
+                'STATUS=Waiting for disk space: %.1f GB free on %s, need '
+                '%s GB' % (free / 2**30, path, self.config.low_disk_resume))
+            self.systemd.watchdog_ping()
+            sleep(interval)
+        self.logger.warning(
+            'Disk space recovered: %.1f GB free on %s; reconnecting',
+            free / 2**30, path)
+        self.systemd.notify('STATUS=')
+
+    def idle(self):
+        """
+        Returns the "IDLE" message requesting a new build job from the master,
+        unless disk space is too low to build in which case
+        :exc:`LowDiskSpace` is raised (by which point the last build has
+        already been cleaned up, so it's only space used outside of builds
+        that triggers this).
+        """
+        if self.disk_space_low():
+            raise LowDiskSpace()
+        return 'IDLE', self.get_status()
+
     def handle_reply(self, msg, data):
         """
         Dispatch a message from the master to an appropriate handler method.
@@ -258,7 +351,7 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
         self.pypi_url = pypi_url
         self.logger = logging.getLogger('slave-%d' % self.slave_id)
         self.logger.info('Connected to master')
-        return 'IDLE', self.get_status()
+        return self.idle()
 
     def do_sleep(self, paused):
         """
@@ -272,7 +365,7 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
         else:
             self.logger.info("Sleeping: no available jobs")
         sleep(randint(5, 10))
-        return 'IDLE', self.get_status()
+        return self.idle()
 
     def do_build(self, package, version):
         """
@@ -350,7 +443,7 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
         assert self.slave_id is not None, 'DONE before ACK'
         assert self.builder, 'DONE before BUILD'
         self.clean_up_build()
-        return 'IDLE', self.get_status()
+        return self.idle()
 
     def do_die(self):
         """
