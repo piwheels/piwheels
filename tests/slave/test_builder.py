@@ -764,3 +764,279 @@ def test_builder_bad_metadata(bad_archive, tmpdir):
         assert not b.status
         assert not b.wheels
         assert re.search(r'Unable to locate METADATA in', b.output)
+
+
+def make_wheel(name='foo', version='0.1', tags=('cp311-cp311-linux_armv7l',),
+               dist_info=None):
+    """
+    Return the bytes of a minimal but realistic wheel, with METADATA, WHEEL
+    and a RECORD whose hashes are correct.
+    """
+    import base64
+    import csv
+    if dist_info is None:
+        dist_info = '{}-{}.dist-info'.format(name, version)
+    files = {
+        'foo/__init__.py': b'',
+        '{}/METADATA'.format(dist_info): (
+            'Metadata-Version: 2.1\nName: {}\nVersion: {}\n\n'.format(
+                name, version).encode('utf-8')),
+        '{}/WHEEL'.format(dist_info): (
+            'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: false\n' +
+            ''.join('Tag: {}\n'.format(tag) for tag in tags)).encode('utf-8'),
+    }
+    record = io.StringIO()
+    writer = csv.writer(record, lineterminator='\n')
+    for filename, data in files.items():
+        digest = base64.urlsafe_b64encode(
+            sha256(data).digest()).decode('ascii').rstrip('=')
+        writer.writerow([filename, 'sha256=' + digest, len(data)])
+    writer.writerow(['{}/RECORD'.format(dist_info), '', ''])
+    files['{}/RECORD'.format(dist_info)] = record.getvalue().encode('utf-8')
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as arc:
+        for filename, data in files.items():
+            arc.writestr(filename, data)
+    return archive.getvalue()
+
+
+def check_record(path):
+    """
+    Assert that every hashed entry in the RECORD of the wheel at *path*
+    matches the archive's contents.
+    """
+    import base64
+    import csv
+    with zipfile.ZipFile(str(path)) as arc:
+        record_name, = [n for n in arc.namelist() if n.endswith('/RECORD')]
+        rows = csv.reader(io.StringIO(arc.read(record_name).decode('utf-8')))
+        for filename, digest, size in rows:
+            if not digest:
+                continue
+            data = arc.read(filename)
+            expected = base64.urlsafe_b64encode(
+                sha256(data).digest()).decode('ascii').rstrip('=')
+            assert digest == 'sha256=' + expected
+            assert int(size) == len(data)
+
+
+def read_wheel_tags(path):
+    with zipfile.ZipFile(str(path)) as arc:
+        wheel_name, = [n for n in arc.namelist() if n.endswith('/WHEEL')]
+        return [
+            line.split(':', 1)[1].strip()
+            for line in arc.read(wheel_name).decode('utf-8').splitlines()
+            if line.startswith('Tag:')
+        ]
+
+
+@pytest.mark.parametrize('platform', [
+    'manylinux_2_36_armv7l',
+    'manylinux_2_41_armv7l',
+    'manylinux2014_armv7l',
+    'manylinux1_armv7l',
+    'manylinux_2_17_armv7l.manylinux2014_armv7l',
+])
+def test_retag_wheel_manylinux(tmpdir, platform):
+    tags = ['cp311-cp311-{}'.format(p) for p in platform.split('.')]
+    path = Path(str(tmpdir)) / 'foo-0.1-cp311-cp311-{}.whl'.format(platform)
+    path.write_bytes(make_wheel(tags=tags))
+    new_path = builder.retag_wheel(path)
+    assert new_path.name == 'foo-0.1-cp311-cp311-linux_armv7l.whl'
+    assert new_path.exists()
+    assert not path.exists()
+    assert read_wheel_tags(new_path) == ['cp311-cp311-linux_armv7l']
+    check_record(new_path)
+    # The result must still be readable as a wheel
+    wheel = builder.Wheel(new_path)
+    assert wheel.platform_tag == 'linux_armv7l'
+    assert wheel.metadata['Name'] == 'foo'
+
+
+def test_retag_wheel_build_tag(tmpdir):
+    path = Path(str(tmpdir)) / 'foo-0.1-1-cp311-cp311-manylinux_2_36_armv7l.whl'
+    path.write_bytes(make_wheel(tags=['cp311-cp311-manylinux_2_36_armv7l']))
+    new_path = builder.retag_wheel(path)
+    assert new_path.name == 'foo-0.1-1-cp311-cp311-linux_armv7l.whl'
+    check_record(new_path)
+
+
+def test_retag_wheel_no_wheel_file(mock_archive, tmpdir):
+    path = Path(str(tmpdir)) / 'foo-0.1-cp34-cp34m-manylinux_2_28_armv7l.whl'
+    path.write_bytes(mock_archive)
+    new_path = builder.retag_wheel(path)
+    assert new_path.name == 'foo-0.1-cp34-cp34m-linux_armv7l.whl'
+    with zipfile.ZipFile(str(new_path)) as arc:
+        assert 'foo-0.1.dist-info/METADATA' in arc.namelist()
+
+
+@pytest.mark.parametrize('filename', [
+    'foo-0.1-py3-none-any.whl',
+    'foo-0.1-cp311-cp311-linux_armv7l.whl',
+    'foo-0.1-cp311-cp311-linux_armv6l.whl',
+    'foo-0.1-cp311-cp311-manylinux_2_36_armv8l.whl',
+    'foo-0.1-cp311-cp311-manylinux2014_x86_64.whl',
+    'foo-0.1-cp311-cp311-manylinux_2_17_armv7l.musllinux_1_2_armv7l.whl',
+])
+def test_retag_wheel_unchanged(tmpdir, filename):
+    path = Path(str(tmpdir)) / filename
+    data = make_wheel()
+    path.write_bytes(data)
+    assert builder.retag_wheel(path) == path
+    assert path.read_bytes() == data
+
+
+def test_retag_wheel_exists(tmpdir):
+    path = Path(str(tmpdir)) / 'foo-0.1-cp311-cp311-manylinux_2_36_armv7l.whl'
+    path.write_bytes(make_wheel())
+    (Path(str(tmpdir)) / 'foo-0.1-cp311-cp311-linux_armv7l.whl').write_bytes(b'')
+    with pytest.raises(builder.BadWheel):
+        builder.retag_wheel(path)
+    assert path.exists()
+
+
+def test_retag_wheel_corrupt(tmpdir):
+    path = Path(str(tmpdir)) / 'foo-0.1-cp311-cp311-manylinux_2_36_armv7l.whl'
+    path.write_bytes(b'this is not a zip file')
+    with pytest.raises(builder.BadWheel):
+        builder.retag_wheel(path)
+    assert path.exists()
+    assert not (Path(str(tmpdir)) / 'foo-0.1-cp311-cp311-linux_armv7l.whl').exists()
+
+
+def make_wheel_obj(tmpdir, filename, name='foo', version='0.1'):
+    path = Path(str(tmpdir)) / filename
+    path.write_bytes(make_wheel(name=name, version=version))
+    return builder.Wheel(path)
+
+
+@pytest.mark.parametrize('filename, package, version', [
+    ('foo-0.1-py3-none-any.whl', 'foo', '0.1'),
+    ('foo-0.1-cp311-cp311-linux_armv7l.whl', 'foo', '0.1'),
+    ('foo-0.1-cp311-cp311-linux_armv6l.whl', 'foo', '0.1'),
+    ('foo-0.1-py2.py3-none-any.whl', 'foo', '0.1'),
+    ('foo-0.1-cp311-abi3-linux_armv7l.whl', 'foo', '0.1'),
+    ('Foo_Bar-0.1-py3-none-any.whl', 'foo-bar', '0.1'),
+    ('foo_bar-0.1-py3-none-any.whl', 'Foo.Bar', '0.1'),
+    ('foo-1.0.post1-py3-none-any.whl', 'foo', '1.0-post1'),
+    ('foo-1.0rc1-py3-none-any.whl', 'foo', '1.0.RC1'),
+    ('foo-1.0-py3-none-any.whl', 'foo', '1.0.0'),
+])
+def test_validate_wheel_ok(tmpdir, filename, package, version):
+    wheel = make_wheel_obj(tmpdir, filename,
+                           name=filename.split('-')[0],
+                           version=filename.split('-')[1])
+    builder.validate_wheel(wheel, package, version)
+
+
+def test_validate_wheel_legacy_version(tmpdir):
+    # Non-PEP 440 versions can't be compared; they pass
+    wheel = make_wheel_obj(tmpdir, 'foo-1.0_beta_x-py3-none-any.whl',
+                           version='1.0_beta_x')
+    builder.validate_wheel(wheel, 'foo', '1.0 beta x')
+
+
+def test_validate_wheel_wrong_package(tmpdir):
+    # https://github.com/piwheels/piwheels/issues/267
+    wheel = make_wheel_obj(tmpdir, 'opengles-0.0.1-py3-none-any.whl',
+                           name='opengles', version='0.0.1')
+    with pytest.raises(builder.BadWheel, match='package tag'):
+        builder.validate_wheel(wheel, 'opengl', '0.0.1')
+
+
+def test_validate_wheel_wrong_version(tmpdir):
+    wheel = make_wheel_obj(tmpdir, 'foo-0.2-py3-none-any.whl', version='0.2')
+    with pytest.raises(builder.BadWheel, match='version tag'):
+        builder.validate_wheel(wheel, 'foo', '0.1')
+
+
+@pytest.mark.parametrize('platform', [
+    'manylinux_2_36_armv7l',
+    'manylinux_2_36_armv8l',
+    'manylinux2014_x86_64',
+    'win_amd64',
+    'linux_arm',
+    'linux_armv7',
+    'noarch',
+])
+def test_validate_wheel_wrong_platform(tmpdir, platform):
+    wheel = make_wheel_obj(
+        tmpdir, 'foo-0.1-cp311-cp311-{}.whl'.format(platform))
+    with pytest.raises(builder.BadWheel, match='platform tag'):
+        builder.validate_wheel(wheel, 'foo', '0.1')
+
+
+def run_builder(tmpdir, filename, data, package='foo', version='0.1'):
+    with mock.patch('tempfile.TemporaryDirectory') as tmpdir_mock, \
+            mock.patch('piwheels.slave.builder.proc.call') as call_mock, \
+            mock.patch('piwheels.slave.builder.Builder.calc_apt_dependencies'):
+        tmpdir_mock().name = str(tmpdir)
+        def call(*args, **kwargs):
+            with tmpdir.join(filename).open('wb') as f:
+                f.write(data)
+            return 0
+        call_mock.side_effect = call
+        b = builder.Builder(package, version)
+        b.start()
+        b.join(5)
+        assert not b.is_alive()
+        return b
+
+
+def test_builder_retags_manylinux(tmpdir):
+    b = run_builder(
+        tmpdir, 'foo-0.1-cp311-cp311-manylinux_2_36_armv7l.whl',
+        make_wheel(tags=['cp311-cp311-manylinux_2_36_armv7l']))
+    assert b.status
+    assert [w.filename for w in b.wheels] == [
+        'foo-0.1-cp311-cp311-linux_armv7l.whl']
+    assert b.wheels[0].platform_tag == 'linux_armv7l'
+    assert 'Retagged foo-0.1-cp311-cp311-manylinux_2_36_armv7l.whl as ' \
+        'foo-0.1-cp311-cp311-linux_armv7l.whl' in b.output
+    # The message sent to the master must describe the retagged file
+    filename, filesize, filehash, *rest = b.wheels[0].as_message()
+    data = tmpdir.join(filename).read_binary()
+    assert filesize == len(data)
+    assert filehash == sha256(data).hexdigest()
+
+
+def test_builder_rejects_wrong_package(tmpdir):
+    b = run_builder(
+        tmpdir, 'opengles-0.0.1-py3-none-any.whl',
+        make_wheel(name='opengles', version='0.0.1'),
+        package='opengl', version='0.0.1')
+    assert not b.status
+    assert not b.wheels
+    assert re.search(r"package tag 'opengles' which does not match", b.output)
+
+
+def test_builder_rejects_wrong_platform(tmpdir):
+    b = run_builder(
+        tmpdir, 'foo-0.1-cp311-cp311-manylinux2014_x86_64.whl', make_wheel())
+    assert not b.status
+    assert not b.wheels
+    assert re.search(r"platform tag 'manylinux2014_x86_64'", b.output)
+
+
+@pytest.mark.parametrize('filename, kind', [
+    # https://github.com/piwheels/piwheels/issues/383
+    ('foo-0.1-py3  #universal=1-none-any.whl', 'python'),
+    ('foo-0.1-py35, py36-none-any.whl', 'python'),
+    ('foo-0.1-= py37-none-any.whl', 'python'),
+    ('foo-0.1-py3.-none-any.whl', 'python'),
+    ('foo-0.1-py3-no ne-any.whl', 'ABI'),
+    ('foo-0.1-py3-none-any#x.whl', 'platform'),
+])
+def test_validate_wheel_malformed_tag(tmpdir, filename, kind):
+    wheel = make_wheel_obj(tmpdir, filename)
+    with pytest.raises(builder.BadWheel,
+                       match='malformed {} tag'.format(kind)):
+        builder.validate_wheel(wheel, 'foo', '0.1')
+
+
+def test_builder_rejects_malformed_tag(tmpdir):
+    b = run_builder(
+        tmpdir, 'foo-0.1-py35, py36-none-any.whl', make_wheel())
+    assert not b.status
+    assert not b.wheels
+    assert re.search(r"malformed python tag 'py35, py36'", b.output)

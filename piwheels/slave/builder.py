@@ -36,8 +36,11 @@ Defines the classes which use ``pip`` to build wheels.
     :members:
 """
 
+import io
 import os
 import re
+import csv
+import base64
 import zipfile
 import hashlib
 import resource
@@ -49,6 +52,7 @@ from threading import Thread, Event
 
 import apt
 from packaging.requirements import Requirement, InvalidRequirement
+from packaging.version import Version, InvalidVersion
 
 from .. import proc
 from ..format import canonicalize_name
@@ -57,9 +61,162 @@ from ..format import canonicalize_name
 UTC = timezone.utc
 DEFAULT_LOCATION = "/simple"  # TODO
 
+# The only platform tags we publish. Anything else is either ignored by pip on
+# a Raspberry Pi, or (in the case of manylinux armv7l tags) has no armv6l
+# equivalent generated for it by the master
+VALID_PLATFORMS = {'any', 'linux_armv7l', 'linux_armv6l'}
+
+# Some build backends (notably poetry-core with a build script) tag wheels with
+# the most specific tag the build machine supports, e.g. manylinux_2_36_armv7l,
+# without running auditwheel. These are really linux_armv7l wheels
+_MANYLINUX_ARMV7L = re.compile(r'^manylinux(?:1|2010|2014|_\d+_\d+)_armv7l$')
+
+# A python, ABI or platform tag (or a compressed set of them, separated by
+# dots); pip rejects wheel filenames with anything else in these parts. Bad
+# tags usually come from a malformed python_tag in setup.cfg, e.g.
+# "py3  #universal=1" or "py35, py36"
+_VALID_TAG = re.compile(r'^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$')
+
 
 class BadWheel(Exception):
     pass
+
+
+def _record_hash(data):
+    digest = hashlib.sha256(data).digest()
+    return 'sha256=' + base64.urlsafe_b64encode(digest).decode('ascii').rstrip('=')
+
+
+def _retag_wheel_metadata(data, platform):
+    """
+    Return the contents of a :file:`WHEEL` file (*data*, as bytes) with the
+    platform part of every ``Tag:`` line replaced by *platform*. Duplicate
+    tags (which arise from compressed tag sets) are removed.
+    """
+    lines = []
+    seen = set()
+    for line in data.decode('utf-8').splitlines(keepends=True):
+        key, sep, value = line.partition(':')
+        if sep and key.strip() == 'Tag':
+            interpreter, abi, _ = value.strip().split('-')
+            tag = '{}-{}-{}'.format(interpreter, abi, platform)
+            if tag in seen:
+                continue
+            seen.add(tag)
+            ending = line[len(line.rstrip('\r\n')):]
+            line = 'Tag: {}{}'.format(tag, ending)
+        lines.append(line)
+    return ''.join(lines).encode('utf-8')
+
+
+def _update_record(data, name, contents):
+    """
+    Return the contents of a :file:`RECORD` file (*data*, as bytes) with the
+    hash and size of the entry *name* updated to match *contents*.
+    """
+    rows = list(csv.reader(io.StringIO(data.decode('utf-8'))))
+    for row in rows:
+        if row and row[0] == name:
+            row[1:3] = [_record_hash(contents), str(len(contents))]
+    out = io.StringIO()
+    csv.writer(out, lineterminator='\n').writerows(rows)
+    return out.getvalue().encode('utf-8')
+
+
+def retag_wheel(path):
+    """
+    If the wheel at *path* is tagged with manylinux armv7l platform tag(s),
+    rewrite it as a ``linux_armv7l`` wheel (renaming the file, and updating
+    the ``Tag:`` lines in :file:`WHEEL` and the corresponding entry in
+    :file:`RECORD`). Returns the (possibly new) path of the wheel.
+
+    Wheels produced by our builders have not been through auditwheel, so the
+    manylinux tag is just a claim about the build machine's glibc. Retagging
+    them means pip on armv7l treats them like any other piwheels wheel, and
+    the master generates the usual armv6l copy.
+    """
+    parts = path.stem.split('-')
+    if len(parts) not in (5, 6):
+        return path
+    if not all(_MANYLINUX_ARMV7L.match(p) for p in parts[-1].split('.')):
+        return path
+    parts[-1] = 'linux_armv7l'
+    new_path = path.with_name('-'.join(parts) + path.suffix)
+    if new_path.exists():
+        raise BadWheel(
+            'Unable to retag %s as %s; file already exists' % (
+                path.name, new_path.name))
+    try:
+        with zipfile.ZipFile(str(path)) as src, \
+                zipfile.ZipFile(str(new_path), 'w') as dest:
+            infos = src.infolist()
+            wheel_name = next((
+                info.filename for info in infos
+                if info.filename.count('/') == 1
+                and info.filename.endswith('.dist-info/WHEEL')), None)
+            if wheel_name is None:
+                record_name = wheel_data = None
+            else:
+                record_name = wheel_name[:-len('WHEEL')] + 'RECORD'
+                wheel_data = _retag_wheel_metadata(
+                    src.read(wheel_name), 'linux_armv7l')
+            for info in infos:
+                if info.filename == wheel_name:
+                    data = wheel_data
+                elif info.filename == record_name:
+                    data = _update_record(
+                        src.read(info), wheel_name, wheel_data)
+                else:
+                    data = src.read(info)
+                dest.writestr(info, data)
+    except (zipfile.BadZipFile, UnicodeDecodeError, ValueError) as exc:
+        if new_path.exists():
+            new_path.unlink()
+        raise BadWheel('Unable to retag %s: %s' % (path.name, exc))
+    path.unlink()
+    return new_path
+
+
+def _versions_match(tag, version):
+    try:
+        return Version(tag) == Version(version)
+    except InvalidVersion:
+        # Legacy (non-PEP 440) versions can't be compared reliably once
+        # they've been escaped into a filename; give them the benefit of the
+        # doubt
+        return True
+
+
+def validate_wheel(wheel, package, version):
+    """
+    Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) would be
+    ignored by pip when installing *version* of *package* from piwheels. This
+    happens if the wheel's filename has a malformed python, ABI or platform
+    tag, a non-matching package or version tag, or a platform tag that pip
+    on a Raspberry Pi won't accept.
+    """
+    for name, tag in (('python', wheel.py_version_tag),
+                      ('ABI', wheel.abi_tag),
+                      ('platform', wheel.platform_tag)):
+        if not _VALID_TAG.match(tag):
+            raise BadWheel(
+                'Wheel %s has malformed %s tag %r; pip would ignore it' % (
+                    wheel.filename, name, tag))
+    if canonicalize_name(wheel.package_tag) != canonicalize_name(package):
+        raise BadWheel(
+            'Wheel %s has package tag %r which does not match package %r; '
+            'pip would ignore it' % (wheel.filename, wheel.package_tag,
+                                     package))
+    if not _versions_match(wheel.package_version_tag, version):
+        raise BadWheel(
+            'Wheel %s has version tag %r which does not match version %r; '
+            'pip would ignore it' % (wheel.filename, wheel.package_version_tag,
+                                     version))
+    if wheel.platform_tag not in VALID_PLATFORMS:
+        raise BadWheel(
+            'Wheel %s has platform tag %r; expected one of %s' % (
+                wheel.filename, wheel.platform_tag,
+                ', '.join(sorted(VALID_PLATFORMS))))
 
 
 class Wheel:
@@ -615,8 +772,17 @@ class Builder(Thread):
                 self._duration = datetime.now(UTC) - start
             if self._status:
                 try:
-                    for path in Path(self._wheel_dir.name).glob('*.whl'):
-                        wheel = Wheel(path)
+                    # Materialize the list as retag_wheel adds files to the
+                    # directory we're iterating over
+                    paths = sorted(Path(self._wheel_dir.name).glob('*.whl'))
+                    for path in paths:
+                        new_path = retag_wheel(path)
+                        if new_path != path:
+                            log_file.seek(0, os.SEEK_END)
+                            log_file.write('\nRetagged %s as %s' % (
+                                path.name, new_path.name))
+                        wheel = Wheel(new_path)
+                        validate_wheel(wheel, self.package, self.version)
                         self.calc_apt_dependencies(wheel)
                         self._wheels.append(wheel)
                 except (proc.TimeoutExpired, proc.ProcessTerminated) as exc:
