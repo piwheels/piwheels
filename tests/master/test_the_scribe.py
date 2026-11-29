@@ -1214,6 +1214,44 @@ def test_delete_version_missing_file(db_queue, task, scribe_queue, master_config
     assert scribe_queue.recv_msg() == ('DONE', None)
 
 
+def test_delete_files(db_queue, task, scribe_queue, master_config, project_data):
+    # Removing a version's builds deletes their files, but the version stays
+    # on the project page (now without files)
+    project_data['description'] = 'Some description'
+    filenames = sorted(project_data['releases']['0.1']['files'])
+    project_data['releases']['0.1']['files'] = {}
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    task.once()
+    root = Path(master_config.output_path)
+    simple = root / 'simple' / 'foo'
+    simple.mkdir(parents=True)
+    for filename in filenames:
+        (simple / filename).touch()
+        (simple / (filename + '.metadata')).touch()
+    (simple / 'unrelated-file.whl').touch()
+    project = root / 'project' / 'foo'
+    project.mkdir(parents=True)
+    project_page = project / 'index.html'
+    scribe_queue.send_msg('DELFILES', ['foo', filenames + ['missing.whl']])
+    db_queue.expect('PROJDATA', 'foo')
+    db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGNAMES', 'foo')
+    db_queue.send('OK', [])
+    task.poll(0)
+    db_queue.check()
+    for filename in filenames:
+        assert not (simple / filename).exists()
+        assert not (simple / (filename + '.metadata')).exists()
+    assert (simple / 'unrelated-file.whl').exists()
+    assert (simple / 'index.html').exists()
+    assert project_page.exists()
+    proj_bs = make_bs(project_page)
+    releases_table = proj_bs.find('table', id='releases-table')
+    assert '0.1' in releases_table.text
+    assert scribe_queue.recv_msg() == ('DONE', None)
+
+
 def test_delete_package_also_deletes_metadata(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})

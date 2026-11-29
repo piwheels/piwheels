@@ -278,6 +278,7 @@ big_brother = Protocol(recv={
 the_scribe = Protocol(recv={
     'DELVER':  ExactSequence([str, str]),  # package, version
     'DELPKG':  str,  # package name
+    'DELFILES': ExactSequence([str, [str]]),  # package, filenames
     'PROJECT': str,  # package name
     'BOTH':    str,  # package name
     'LOG':     ExactSequence([int, str]),  # build_id, log

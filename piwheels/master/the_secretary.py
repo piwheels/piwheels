@@ -101,10 +101,11 @@ class TheSecretary(tasks.PausingTask):
         Handle incoming write requests with buffering and de-dupe.
 
         Some incoming requests (currently "HOME", "SEARCH", "LOG", "DELPKG",
-        and "DELVER") are passed directly through to :class:`TheScribe` as
-        these are either sufficiently rare ("HOME", "SEARCH") that no benefit
-        is gained by buffering them or sufficiently urgent ("DELPKG", "DELVER",
-        "LOG") that they must be acted on immediately.
+        "DELVER", and "DELFILES") are passed directly through to
+        :class:`TheScribe` as these are either sufficiently rare ("HOME",
+        "SEARCH") that no benefit is gained by buffering them or sufficiently
+        urgent ("DELPKG", "DELVER", "DELFILES", "LOG") that they must be acted
+        on immediately.
 
         For other requests ("PROJECT" and "BOTH"), requests can come thick
         and fast in the case of multiple file registrations picked up by
@@ -119,15 +120,16 @@ class TheSecretary(tasks.PausingTask):
         except IOError as e:
             self.logger.error(str(e))
         else:
-            if msg in ('HOME', 'SEARCH', 'LOG', 'DELPKG', 'DELVER'):
+            if msg in ('HOME', 'SEARCH', 'LOG', 'DELPKG', 'DELVER',
+                       'DELFILES'):
                 self.output.send_msg(msg, data)
-                if msg in ('DELPKG', 'DELVER'):
+                if msg in ('DELPKG', 'DELVER', 'DELFILES'):
                     # Expunge any pending updates of the package from the
                     # buffer as we're going to do them immediately
                     if msg == 'DELPKG':
-                        package, version = data, None
+                        package = data
                     else:
-                        package, version = data
+                        package, _ = data
                     try:
                         del self.commands[package]
                     except KeyError:

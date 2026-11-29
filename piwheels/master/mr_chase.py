@@ -338,6 +338,9 @@ class MrChase(tasks.PauseableTask):
                 msg = 'SKIPPKG'
             if builds:
                 self.logger.info('deleting all builds for package %s', package)
+                # The files' records go with their builds, so gather their
+                # names first for TheScribe to delete
+                filenames = sorted(self.db.get_package_files(package))
                 for version in self.db.get_project_data(package)['releases']:
                     self.db.delete_build(package, version)
                 msg = 'DELPKGBLD'
@@ -351,6 +354,10 @@ class MrChase(tasks.PauseableTask):
             # existing files remain, so re-render its pages rather than
             # deleting them
             self.web_queue.send_msg('BOTH', package)
+        elif msg == 'DELPKGBLD':
+            # The package and its versions remain (to be rebuilt, or marked
+            # skipped); delete the built files and re-render its pages
+            self.web_queue.send_msg('DELFILES', [package, filenames])
         else:
             self.web_queue.send_msg('DELPKG', package)
         self.skip_queue.send_msg('DELPKG', package)
@@ -400,6 +407,8 @@ class MrChase(tasks.PauseableTask):
                 msg = 'YANKVER'
             if builds:
                 self.logger.info('deleting all builds for %s %s', package, version)
+                # As above, gather the files' names before their records go
+                filenames = sorted(self.db.get_version_files(package, version))
                 self.db.delete_build(package, version)
                 msg = 'DELVERBLD'
         else:
@@ -411,6 +420,10 @@ class MrChase(tasks.PauseableTask):
                 # As with packages, skipping a version keeps its files;
                 # re-render the pages instead of deleting them
                 self.web_queue.send_msg('BOTH', package)
+            elif msg == 'DELVERBLD':
+                # The version remains (to be rebuilt, or marked skipped);
+                # delete its built files and re-render the pages
+                self.web_queue.send_msg('DELFILES', [package, filenames])
             else:
                 self.web_queue.send_msg('DELVER', [package, version])
             self.skip_queue.send_msg('DELVER', [package, version])
