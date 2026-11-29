@@ -53,6 +53,12 @@ FILE_QUEUE = 'tcp://*:5556'
 IMPORT_QUEUE = 'ipc:///tmp/piw-import'
 LOG_QUEUE = 'ipc:///tmp/piw-logger'
 
+# A valid python, ABI or platform tag in a wheel filename (or a compressed set
+# of them, separated by dots); pip rejects filenames with anything else in
+# these parts. This is used both in Python and in PostgreSQL regexes, so it
+# must stick to syntax both understand
+VALID_TAG_REGEX = r'^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$'
+
 # NOTE: The following queues are *not* configurable and should always be an
 # inproc queue
 INT_STATUS_QUEUE = 'inproc://status'

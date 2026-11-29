@@ -522,3 +522,96 @@ def test_get_initial_statistics(db_intf, db, with_schema):
             "UPDATE downloads_by_month SET total = 100 "
             "WHERE month = '2025-01-01'")
     assert db_intf.get_initial_statistics() == {'downloads_all': 103}
+
+
+def _insert_file(db, build_id, filename, deleted=False):
+    package_tag, version_tag, *_, py_tag, abi_tag, platform_tag = (
+        filename[:-len('.whl')].split('-'))
+    db.execute(
+        "INSERT INTO files "
+        "(filename, build_id, filesize, filehash, package_tag, "
+        "package_version_tag, py_version_tag, abi_tag, platform_tag, "
+        "deleted_at) "
+        "VALUES (%s, %s, 123, %s, %s, %s, %s, %s, %s, %s)",
+        filename, build_id, '0' * 64, package_tag, version_tag, py_tag,
+        abi_tag, platform_tag,
+        datetime(2026, 1, 1) if deleted else None)
+
+
+def test_get_mistagged_files_none(db_intf, with_files):
+    assert db_intf.get_mistagged_files() == []
+
+
+def test_get_mistagged_files(db_intf, db, with_files):
+    with db.begin():
+        build_id = db.execute(
+            "SELECT build_id FROM files WHERE filename = %s",
+            with_files[0].filename).scalar()
+        for filename in [
+            # Fine: canonicalizes to the build's package
+            'Foo-0.1-py3-none-any.whl',
+            # Bad platforms
+            'foo-0.1-cp34-cp34m-manylinux_2_36_armv7l.whl',
+            'foo-0.1-cp34-cp34m-win_amd64.whl',
+            # Bad package tag
+            'opengles-0.1-py3-none-any.whl',
+            # Version tag differs (callers must compare properly)
+            'foo-0.1.0-py2-none-any.whl',
+            # Malformed python / ABI tags
+            'foo-0.1-py3  #universal=1-none-any.whl',
+            'foo-0.1-py35, py36-none-any.whl',
+            'foo-0.1-py3-no ne-any.whl',
+        ]:
+            _insert_file(db, build_id, filename)
+        # Deleted files are excluded
+        _insert_file(db, build_id, 'foo-0.1-cp34-cp34m-linux_arm.whl',
+                     deleted=True)
+    rows = db_intf.get_mistagged_files()
+    assert {row.filename for row in rows} == {
+        'foo-0.1-cp34-cp34m-manylinux_2_36_armv7l.whl',
+        'foo-0.1-cp34-cp34m-win_amd64.whl',
+        'foo-0.1.0-py2-none-any.whl',
+        'opengles-0.1-py3-none-any.whl',
+        'foo-0.1-py3  #universal=1-none-any.whl',
+        'foo-0.1-py35, py36-none-any.whl',
+        'foo-0.1-py3-no ne-any.whl',
+    }
+    row, = [r for r in rows if r.platform_tag == 'manylinux_2_36_armv7l']
+    assert row.build_id == build_id
+    assert row.package == 'foo'
+    assert row.version == '0.1'
+    assert row.build_abi_tag == 'cp34m'
+    assert row.duration == timedelta(seconds=300)
+    assert row.package_tag == 'foo'
+    assert row.package_version_tag == '0.1'
+    assert row.py_version_tag == 'cp34'
+    assert row.abi_tag == 'cp34m'
+    assert row.platform_tag == 'manylinux_2_36_armv7l'
+    assert row.location == '/simple'
+    assert db_intf.get_mistagged_files('foo') == rows
+    assert db_intf.get_mistagged_files('bar') == []
+
+
+def test_mark_file_deleted(db_intf, db, with_files):
+    db_intf.mark_file_deleted(with_files[0].filename)
+    with db.begin():
+        rows = {
+            row.filename: row.deleted_at
+            for row in db.execute("SELECT filename, deleted_at FROM files")
+        }
+    assert rows[with_files[0].filename] is not None
+    assert rows[with_files[1].filename] is None
+
+
+def test_test_file_exists(db_intf, db, with_files):
+    assert db_intf.test_file_exists(with_files[0].filename)
+    assert not db_intf.test_file_exists('foo-0.1-py3-none-any.whl')
+    db_intf.mark_file_deleted(with_files[0].filename)
+    # Deleted files still exist as far as the primary key is concerned
+    assert db_intf.test_file_exists(with_files[0].filename)
+
+
+def test_get_file_dependencies(db_intf, with_files):
+    assert db_intf.get_file_dependencies(with_files[0].filename) == {
+        'apt': ['libc6'], 'pip': ['bar']}
+    assert db_intf.get_file_dependencies('foo-0.1-py3-none-any.whl') == {}

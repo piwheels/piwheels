@@ -37,6 +37,7 @@ Table of Contents
     add
     remove
     archive
+    retag
     logger
     development
     modules
