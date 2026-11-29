@@ -55,6 +55,22 @@ def task(request, zmq_context, master_config, db_queue):
 
 
 @pytest.fixture()
+def archive_task(request, zmq_context, master_config, db_queue, tmpdir):
+    # The archive's web root, as it'd be within the archive server's mount
+    master_config.archive_dir = str(tmpdir.mkdir('archive-mount').mkdir('www'))
+    task = TheScribe(master_config)
+    yield task
+    task.close()
+
+
+@pytest.fixture()
+def archive_mounted(request):
+    with mock.patch('piwheels.master.the_scribe.archive_mounted') as m:
+        m.return_value = True
+        yield m
+
+
+@pytest.fixture()
 def scribe_queue(request, zmq_context):
     queue = zmq_context.socket(
         transport.REQ, protocol=reversed(protocols.the_scribe))
@@ -1249,6 +1265,143 @@ def test_delete_files(db_queue, task, scribe_queue, master_config, project_data)
     proj_bs = make_bs(project_page)
     releases_table = proj_bs.find('table', id='releases-table')
     assert '0.1' in releases_table.text
+    assert scribe_queue.recv_msg() == ('DONE', None)
+
+
+def _version_files(project_data):
+    # Two releases (0.1 to delete, 0.2 to keep) of foo
+    project_data['description'] = 'Some description'
+    for release in project_data['releases'].values():
+        for filedata in release['files'].values():
+            filedata['apt_dependencies'] = set()
+    project_data['releases']['0.2'] = project_data['releases']['0.1'].copy()
+    project_data['releases']['0.2']['files'] = {
+        filename.replace('-0.1-', '-0.2-'): filedata
+        for filename, filedata in project_data['releases']['0.2']['files'].items()
+    }
+    return (
+        sorted(project_data['releases']['0.1']['files']),
+        sorted(project_data['releases']['0.2']['files']),
+    )
+
+
+def _delete_version_0_1(db_queue, task, scribe_queue, project_data, old_files):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    task.once()
+    scribe_queue.send_msg('DELVER', ['foo', '0.1'])
+    db_queue.expect('VERFILES', ['foo', '0.1'])
+    db_queue.send('OK', set(old_files))
+    db_queue.expect('PROJDATA', 'foo')
+    db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGNAMES', 'foo')
+    db_queue.send('OK', [])
+    task.poll(0)
+    db_queue.check()
+    assert scribe_queue.recv_msg() == ('DONE', None)
+
+
+def _touch(path):
+    path.touch()
+    path.with_name(path.name + '.metadata').touch()
+
+
+def test_delete_version_from_archive(db_queue, archive_task, scribe_queue,
+                                     master_config, project_data,
+                                     archive_mounted):
+    old_files, new_files = _version_files(project_data)
+    simple = Path(master_config.output_path) / 'simple' / 'foo'
+    archive = Path(master_config.archive_dir) / 'simple' / 'foo'
+    simple.mkdir(parents=True)
+    archive.mkdir(parents=True)
+    # One of the old files is on the master, the other on the archive, and
+    # the first also has a stray duplicate on the archive
+    _touch(simple / old_files[0])
+    _touch(archive / old_files[0])
+    _touch(archive / old_files[1])
+    for filename in new_files:
+        _touch(archive / filename)
+    _delete_version_0_1(db_queue, archive_task, scribe_queue, project_data,
+                        old_files)
+    for filename in old_files:
+        for pkg_dir in (simple, archive):
+            assert not (pkg_dir / filename).exists()
+            assert not (pkg_dir / (filename + '.metadata')).exists()
+    for filename in new_files:
+        assert (archive / filename).exists()
+        assert (archive / (filename + '.metadata')).exists()
+
+
+def test_delete_version_archive_not_mounted(db_queue, archive_task,
+                                            scribe_queue, master_config,
+                                            project_data, archive_mounted,
+                                            caplog):
+    archive_mounted.return_value = False
+    old_files, new_files = _version_files(project_data)
+    simple = Path(master_config.output_path) / 'simple' / 'foo'
+    archive = Path(master_config.archive_dir) / 'simple' / 'foo'
+    simple.mkdir(parents=True)
+    archive.mkdir(parents=True)
+    _touch(simple / old_files[0])
+    _touch(archive / old_files[1])
+    _delete_version_0_1(db_queue, archive_task, scribe_queue, project_data,
+                        old_files)
+    assert not (simple / old_files[0]).exists()
+    # The archive isn't touched when it isn't mounted (as its "directory"
+    # may just be the empty mount point on the master's disk) and the files
+    # that may be stranded there are reported
+    assert (archive / old_files[1]).exists()
+    errors = [r.message for r in caplog.records if r.levelname == 'ERROR']
+    assert len(errors) == 1
+    assert 'is not mounted' in errors[0]
+    assert old_files[1] in errors[0]
+    assert old_files[0] not in errors[0]
+
+
+def test_delete_version_no_archive(db_queue, task, scribe_queue,
+                                   master_config, project_data, caplog):
+    # Without --archive-dir, files not on the master are just reported missing
+    old_files, new_files = _version_files(project_data)
+    simple = Path(master_config.output_path) / 'simple' / 'foo'
+    simple.mkdir(parents=True)
+    _touch(simple / old_files[0])
+    _delete_version_0_1(db_queue, task, scribe_queue, project_data, old_files)
+    assert not (simple / old_files[0]).exists()
+    errors = [r.message for r in caplog.records if r.levelname == 'ERROR']
+    assert errors == ['File not found: %s' % old_files[1]]
+
+
+def test_delete_package_from_archive(db_queue, archive_task, scribe_queue,
+                                     master_config, archive_mounted):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    archive_task.once()
+    root = Path(master_config.output_path)
+    index = root / 'simple' / 'foo'
+    project = root / 'project' / 'foo'
+    (project / 'json').mkdir(parents=True)
+    index.mkdir(parents=True)
+    archive = Path(master_config.archive_dir) / 'simple' / 'foo'
+    archive.mkdir(parents=True)
+    _touch(index / 'foo-0.2-cp34-cp34m-linux_armv7l.whl')
+    _touch(archive / 'foo-0.1-cp34-cp34m-linux_armv7l.whl')
+    (index / 'index.html').touch()
+    (project / 'index.html').touch()
+    (project / 'json' / 'index.json').touch()
+    scribe_queue.send_msg('DELPKG', 'foo')
+    db_queue.expect('GETPKGNAMES', 'foo')
+    db_queue.send('OK', [])
+    db_queue.expect('PKGFILES', 'foo')
+    db_queue.send('OK', {
+        'foo-0.1-cp34-cp34m-linux_armv7l.whl': 'deadbeef',
+        'foo-0.2-cp34-cp34m-linux_armv7l.whl': 'deadbeef',
+    })
+    archive_task.poll(0)
+    db_queue.check()
+    assert not index.exists()
+    assert not project.exists()
+    assert not archive.exists()
+    assert archive.parent.exists()
     assert scribe_queue.recv_msg() == ('DONE', None)
 
 

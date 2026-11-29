@@ -104,6 +104,24 @@ Safeguards
   the partial copy is removed, any files already copied for that package are
   recorded as moved, and the rest of the pass is abandoned.
 
+.. _archive-delete:
+
+Deleting archived files
+-----------------------
+
+When :option:`piw-master --archive-dir` is configured, deleting a package or
+version deletes its files (and their ``.metadata`` files) from the archive as
+well as the master. This covers :program:`piw-remove` (including
+:option:`piw-remove --builds`) and deletions from PyPI. Both locations are checked, which also clears up any duplicate
+copies left by an interrupted archive run, and an emptied package directory
+is removed from the archive.
+
+If the archive isn't mounted at the time, the master deletes the files it
+holds and logs an error listing the files that may be left on the archive.
+Delete those by hand once the archive is back (the database no longer refers
+to them, so :program:`piw-audit-packages` won't find them if the whole
+package was deleted).
+
 .. _low-disk:
 
 Low disk space on the master
