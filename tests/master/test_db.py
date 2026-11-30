@@ -565,7 +565,7 @@ def test_get_mistagged_files(db_intf, db, with_files):
             'foo-0.1-py3-py3-linux_armv7l.whl',
             # Fine ABI tags
             'foo-0.1-cp34-abi3-linux_armv7l.whl',
-            'foo-0.1-cp34-cp34m-linux_armv6l.whl',
+            'foo-0.1-cp311-cp311-linux_armv6l.whl',
         ]:
             _insert_file(db, build_id, filename)
         # Deleted files are excluded
