@@ -404,6 +404,23 @@ def test_store_rewrites_pending(db_intf, db, with_package):
     assert db_intf.load_rewrites_pending() == state
 
 
+def test_store_rewrites_pending_session_timezone(db_intf, db, with_package):
+    # The timestamps must survive the round trip whatever the database
+    # session's timezone; added_at is a TIMESTAMP (without time zone) holding
+    # UTC, and an hour's error delays the rewrites by an hour on restart
+    # (#283)
+    with db_intf._conn.begin():
+        db_intf._conn.execute("SET TIME ZONE 'Europe/London'")
+    state = [
+        RewritePendingRow('foo', datetime(2001, 7, 1, 12, 34, 56, tzinfo=UTC), 'BOTH'),
+    ]
+    db_intf.save_rewrites_pending(state)
+    assert db.execute(
+        "SELECT added_at FROM rewrites_pending").first() == (
+            datetime(2001, 7, 1, 12, 34, 56),)
+    assert db_intf.load_rewrites_pending() == state
+
+
 def test_get_archive_candidates(db_intf, with_files):
     # with_files puts 2 files on a single build with no downloads, still at
     # the default location ('/simple'); both are candidates for archiving

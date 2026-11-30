@@ -823,8 +823,11 @@ class Database:
                 "VALUES (save_rewrites_pending("
                 "CAST(%s AS rewrites_pending ARRAY)"
                 "))", ([[
-                    # Re-pack with tuples
-                    (package, added_at, command)
+                    # Re-pack with tuples. added_at is a TIMESTAMP holding
+                    # UTC; passing an aware datetime would have PostgreSQL
+                    # convert it to the session's timezone (#283)
+                    (package, added_at.astimezone(UTC).replace(tzinfo=None),
+                     command)
                     for (package, added_at, command) in queue
                 ]],))
 
