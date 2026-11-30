@@ -69,7 +69,7 @@ Problem = namedtuple('Problem', (
 def main(args=None):
     """
     This is the main function for the :program:`piw-retag` script. It finds
-    files that pip would silently ignore because of their filename tags, and
+    files that pip would ignore or misread because of their filename tags, and
     either retags them (manylinux armv7l wheels) or marks them deleted.
     """
     sys.excepthook = terminal.error_handler
@@ -77,7 +77,7 @@ def main(args=None):
         terminal.error_handler.exc_message, 1)
     logging.getLogger().name = 'retag'
     parser = terminal.configure_parser("""\
-The piw-retag script finds wheels that pip would silently ignore because of
+The piw-retag script finds wheels that pip would ignore or misread because of
 their filename tags. Wheels tagged manylinux armv7l (which were never put
 through auditwheel) can be retagged as linux_armv7l and re-imported, which
 also generates their armv6l equivalents. Wheels with a package or version tag
@@ -178,7 +178,7 @@ def classify(row):
 def find_problems(db, package=None):
     """
     Return a list of :class:`Problem` tuples for all live files in *db* (or
-    just those of *package*) that pip would ignore.
+    just those of *package*) that pip would ignore or misread.
     """
     result = []
     for row in db.get_mistagged_files(package):

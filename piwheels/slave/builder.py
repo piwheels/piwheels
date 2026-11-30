@@ -203,11 +203,13 @@ def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
                 platform_tag, package, version):
     """
     Return a message describing why the wheel *filename* (with the given
-    tags) would be ignored by pip when installing *version* of *package* from
-    piwheels, or :data:`None` if it wouldn't be. This happens if the wheel's
-    filename has a malformed python, ABI or platform tag, a non-matching
-    package or version tag, or an ABI or platform tag that pip on a Raspberry
-    Pi won't accept.
+    tags) can't be used to install *version* of *package* from piwheels, or
+    :data:`None` if it can. pip ignores a wheel whose filename has a malformed
+    python, ABI or platform tag, a package tag that doesn't match the package,
+    or an ABI or platform tag that pip on a Raspberry Pi won't accept. A
+    wheel whose version tag doesn't match *version* isn't ignored, but pip
+    treats it as a release of the version in its filename instead, which is
+    usually one that doesn't exist (e.g. a version stamped at build time).
     """
     for name, tag in (('python', py_tag), ('ABI', abi_tag),
                       ('platform', platform_tag)):
@@ -225,7 +227,8 @@ def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
     if not _versions_match(version_tag, version):
         return (
             'Wheel %s has version tag %r which does not match version %r; '
-            'pip would ignore it' % (filename, version_tag, version))
+            'pip would treat it as version %s' % (
+                filename, version_tag, version, version_tag))
     if platform_tag not in VALID_PLATFORMS:
         return (
             'Wheel %s has platform tag %r; expected one of %s' % (
@@ -235,8 +238,8 @@ def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
 
 def validate_wheel(wheel, package, version):
     """
-    Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) would be
-    ignored by pip when installing *version* of *package* from piwheels (see
+    Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) can't be
+    used to install *version* of *package* from piwheels (see
     :func:`tag_problem`).
     """
     problem = tag_problem(

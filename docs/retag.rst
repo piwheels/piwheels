@@ -2,12 +2,21 @@
 piw-retag
 =========
 
-The piw-retag script finds wheels that pip would silently ignore because of
-their filename tags, and fixes them. pip skips a file listed in a package's
-index if its filename is malformed, if its package tag doesn't match the
-package, if its version tag doesn't match the version, or if its platform tag
-isn't one the installing system accepts. Such files appear to be available on
-the project page, but pip never uses them.
+The piw-retag script finds wheels that pip would ignore or misread because of
+their filename tags, and fixes them. pip silently skips a file listed in a
+package's index if its filename is malformed, if its package tag doesn't match
+the package, or if its ABI or platform tag isn't one the installing system
+accepts. Such files appear to be available on the project page, but pip never
+uses them.
+
+A wheel whose version tag doesn't match the version it was built for isn't
+skipped; pip treats it as a release of the version in its filename. This
+usually happens with packages that stamp their version at build time (for
+example ``citellus-0.1.9.0.20190716004215-py3-none-any.whl``, built for
+version ``0.1.9.354070803.20180315221307``). The project page lists the file
+under the wrong version, and because the version in the filename is often
+higher than any real release, pip may install it in preference to the latest
+release.
 
 :program:`piw-slave` checks every wheel it builds for these problems (see
 :ref:`slave-wheel-validation`); this script is for wheels built before those

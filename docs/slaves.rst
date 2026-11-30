@@ -113,7 +113,9 @@ Wheel validation
 
 After a successful build, the slave checks each wheel's filename tags. pip
 silently ignores a listed file whose tags don't fit, so the site would show a
-wheel that nobody can install.
+wheel that nobody can install. A version tag that doesn't match is also
+rejected: pip would treat the wheel as a release of a different (usually
+nonexistent) version.
 
 Wheels tagged manylinux armv7l (for example ``manylinux_2_36_armv7l``) are
 retagged as ``linux_armv7l`` first. Some build backends, notably poetry-core
