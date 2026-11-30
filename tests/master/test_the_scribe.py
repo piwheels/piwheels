@@ -134,6 +134,8 @@ def test_atomic_write_failed(tmpdir):
 def test_scribe_first_start(db_queue, task, master_config):
     db_queue.expect("ALLPKGS")
     db_queue.send("OK", {"foo"})
+    db_queue.expect("ABIINFO")
+    db_queue.send("OK", ABI_INFO)
     task.once()
     db_queue.check()
     root = Path(master_config.output_path)
