@@ -530,7 +530,8 @@ def test_write_pkg_project_deleted_file(db_queue, task, scribe_queue, master_con
     # project.pt's status->tooltip mapping)
     for release in project_data['releases'].values():
         for abi_data in release['abis'].values():
-            abi_data['status'] = 'deleted'
+            if abi_data['build_id'] is not None:
+                abi_data['status'] = 'deleted'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
     task.once()

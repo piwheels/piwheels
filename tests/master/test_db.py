@@ -377,9 +377,6 @@ def test_get_version_skip(db_intf, with_package_version):
 
 
 def test_get_project_data(db_intf, with_files, project_data):
-    # Every active ABI appears, including those with no relevant build (#312)
-    for release in project_data['releases'].values():
-        release['abis']['cp35m'] = {'build_id': None, 'status': 'pending'}
     assert db_intf.get_project_data('foo') == project_data
 
 

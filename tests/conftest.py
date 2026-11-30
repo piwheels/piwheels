@@ -184,7 +184,14 @@ def project_data(request, build_state_hacked):
                     bsh.abi_tag: {
                         'build_id': 1, # bsh.build_id is still None here
                         'status': 'success' if bsh.status else 'failed',
-                    }
+                    },
+                    # Every active ABI (see with_build_abis) appears, even
+                    # with no relevant build (#312)
+                    **{
+                        abi: {'build_id': None, 'status': 'pending'}
+                        for abi in ('cp34m', 'cp35m')
+                        if abi != bsh.abi_tag
+                    },
                 },
                 'files': {
                     fs.filename: {
