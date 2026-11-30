@@ -287,3 +287,27 @@ def test_bad_stats(task, stats_queue):
         task.poll(0)
         assert task.logger.error.call_args == mock.call(
             'unable to deserialize data')
+
+
+def test_replay_history(task, stats_data):
+    # Every reading from the last few, and one a minute before that
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for i in range(60):
+        task.history.append(stats_data._replace(
+            timestamp=start + timedelta(seconds=10 * i)))
+    replayed = [s.timestamp for s in task.replay_history(recent=12)]
+    expected = [start + timedelta(minutes=m) for m in range(8)] + [
+        start + timedelta(seconds=10 * i) for i in range(48, 60)]
+    assert replayed == expected
+
+
+def test_replay_history_short(task, stats_data):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for i in range(5):
+        task.history.append(stats_data._replace(
+            timestamp=start + timedelta(seconds=10 * i)))
+    assert list(task.replay_history()) == list(task.history)
+
+
+def test_history_length(task):
+    assert task.history.maxlen == 6 * 60 * 6

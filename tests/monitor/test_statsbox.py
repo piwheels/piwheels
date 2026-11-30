@@ -39,7 +39,7 @@ from piwheels.states import MasterStats
 from piwheels.monitor.states import MasterState, SlaveState
 from piwheels.monitor.tui.statsbox import (
     short_size, free_label, MasterStatsBox, SlaveStatsBox, LOAD_FORMAT,
-    TEMPERATURE_FORMAT, DOWNLOADS_FORMAT,
+    TEMPERATURE_FORMAT, DOWNLOADS_FORMAT, queue_label, queue_total,
 )
 
 
@@ -83,9 +83,9 @@ def test_free_label():
 def test_graph_bar_format_fields():
     bar = wdg.GraphBar(
         minimum=0, maximum=100,
-        format=' {value} {low}-{high} ({min}-{max})')
+        format=' {value} {low}-{high} ({min}-{max}) from {first}')
     bar.update(readings(20, 50, 30))
-    assert label(bar).endswith(' 30 20-50 (0-100)')
+    assert label(bar).endswith(' 30 20-50 (0-100) from 20')
 
 
 def test_graph_bar_format_callable():
@@ -179,6 +179,7 @@ def test_master_stats_box_no_stats():
     box = MasterStatsBox()
     box.update(master_state())
     assert render(box.releases_bar, 10) == '╌' * 10
+    assert render(box.queue_graph, 10) == '╌' * 10
 
 
 def test_master_state_archive_alert():
@@ -211,3 +212,28 @@ def test_slave_stats_box():
     box.update(state)
     assert label(box.disk_bar).endswith(' 1.5 GB free / 32 GB')
     assert label(box.memory_bar).endswith(' 2.0 GB free / 4.0 GB')
+
+
+def test_queue_label():
+    assert queue_label(value=12345, first=11145) == ' 12,345 (+1,200)'
+    assert queue_label(value=900, first=1000) == ' 900 (-100)'
+    assert queue_label(value=5, first=5) == ' 5 (+0)'
+
+
+def test_queue_total():
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    assert list(queue_total([
+        master_stats(timestamp=t, builds_pending={'cp311': 10, 'cp313': 5}),
+        master_stats(timestamp=t, builds_pending={}),
+    ])) == [(t, 15), (t, 0)]
+
+
+def test_master_stats_box_queue_trend():
+    box = MasterStatsBox()
+    box.update(master_state(*(
+        master_stats(timestamp=datetime(2026, 1, 1, 0, i, tzinfo=UTC),
+                     builds_pending={'cp311': 1000 - i * 10, 'cp313': 500})
+        for i in range(30)
+    )))
+    # Shrinking from 1,500 to 1,210 over the history shown
+    assert label(box.queue_graph).endswith(' 1,210 (-290)')

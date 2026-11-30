@@ -96,6 +96,23 @@ DOWNLOADS_FORMAT = ' {value:,} (max {high:,})'
 RELEASES_FORMAT = DOWNLOADS_FORMAT
 
 
+def queue_label(*, value, first, **kwargs):
+    """
+    Label for the build queue graph: the current size and its change over
+    the history shown, so it's clear whether the queue is growing or
+    shrinking.
+    """
+    return ' {:,} ({:+,})'.format(value, value - first)
+
+
+def queue_total(stats):
+    """
+    Returns ``(timestamp, total)`` pairs of the build queue size across all
+    ABIs from *stats*, a sequence of :class:`MasterStats`.
+    """
+    return ((s.timestamp, sum(s.builds_pending.values())) for s in stats)
+
+
 class MasterStatsBox(wdg.WidgetWrap):
     def __init__(self):
         self.board_label = wdg.Text('-')
@@ -112,6 +129,12 @@ class MasterStatsBox(wdg.WidgetWrap):
         self.queue_bar = wdg.RatioBar()
         self.downloads_bar = wdg.GraphBar(minimum=0, format=DOWNLOADS_FORMAT)
         self.releases_bar = wdg.GraphBar(minimum=0, format=RELEASES_FORMAT)
+        # No fixed minimum: the queue's changes are small next to its size,
+        # so the graph scales to the range of the readings to show them. Each
+        # character is 10 minutes, so the graph covers the hours of history
+        # that its label's change is measured over
+        self.queue_graph = wdg.GraphBar(
+            format=queue_label, delta=timedelta(minutes=10))
         self.builds_size_label = wdg.Text('-')
         self.builds_time_label = wdg.Text('-')
         self.files_count_label = wdg.Text('-')
@@ -128,6 +151,7 @@ class MasterStatsBox(wdg.WidgetWrap):
                             wdg.Text('File Count'),
                             wdg.Text('Queue'),
                             wdg.Text(''),
+                            wdg.Text(''),
                         ])),
                         wdg.Pile([
                             self.board_label,
@@ -138,10 +162,12 @@ class MasterStatsBox(wdg.WidgetWrap):
                             self.files_count_label,
                             self.queue_bar,
                             wdg.Text(''),
+                            wdg.Text(''),
                         ]),
                         (12, wdg.Pile([
                             wdg.Text('Releases/hr'),
                             wdg.Text('Builds/hr'),
+                            wdg.Text('Queue trend'),
                             wdg.Text('Downloads/hr'),
                             wdg.Text('Temperature'),
                             wdg.Text('Load Avg'),
@@ -152,6 +178,7 @@ class MasterStatsBox(wdg.WidgetWrap):
                         wdg.Pile([
                             self.releases_bar,
                             self.builds_bar,
+                            self.queue_graph,
                             self.downloads_bar,
                             self.temperature_bar,
                             self.load_bar,
@@ -181,6 +208,7 @@ class MasterStatsBox(wdg.WidgetWrap):
             self.builds_bar.update({})
             self.downloads_bar.update(())
             self.releases_bar.update(())
+            self.queue_graph.update(())
             self.load_bar.update(())
             self.temperature_bar.update(())
             self.builds_size_label.set_text('-')
@@ -207,6 +235,7 @@ class MasterStatsBox(wdg.WidgetWrap):
             # Versions PyPI released in the last hour, as recorded by
             # CloudGazer (so this drops if CloudGazer falls behind)
             self.releases_bar.update(extract(state.stats, 'new_last_hour'))
+            self.queue_graph.update(queue_total(state.stats))
             self.load_bar.update(extract(state.stats, 'load_average'))
             self.temperature_bar.update(extract(state.stats, 'cpu_temp'))
             self.builds_size_label.set_text(format_size(latest.builds_size))

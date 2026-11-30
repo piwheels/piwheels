@@ -66,7 +66,7 @@ class BigBrother(tasks.PausingTask):
             self.archive_dir = None
         else:
             self.archive_dir = Path(config.archive_dir)
-        self.history = deque(maxlen=100)
+        self.history = deque(maxlen=const.MASTER_STATS_HISTORY)
         self.stats = states.MasterStats(**{
             'timestamp':             datetime.now(tz=UTC),
             'packages_built':        0,
@@ -123,7 +123,7 @@ class BigBrother(tasks.PausingTask):
             super().handle_control(queue)
         except tasks.TaskControl as ctrl:
             if ctrl.msg == 'STATS':
-                for stats in self.history:
+                for stats in self.replay_history():
                     self.status_queue.send_msg('STATS', stats.as_message())
             else:
                 raise  # pragma: no cover
@@ -147,6 +147,22 @@ class BigBrother(tasks.PausingTask):
                 # Forced rebuild from Mr. Chase
                 self.force(self.update_search_index)
                 self.force(self.update_homepage)
+
+    def replay_history(self, recent=100, interval=timedelta(minutes=1)):
+        """
+        Yield the stats history to replay to a newly attached monitor: the
+        last *recent* readings in full, and one reading per *interval* before
+        that. Replaying hours of readings in full could overflow the queues
+        to the monitor, and its graphs only plot the median of each minute
+        anyway.
+        """
+        start_recent = len(self.history) - recent
+        last = None
+        for index, stats in enumerate(self.history):
+            if (index >= start_recent or last is None or
+                    stats.timestamp - last >= interval):
+                last = stats.timestamp
+                yield stats
 
     def update_search_index(self):
         if not self.paused:
