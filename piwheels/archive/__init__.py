@@ -190,33 +190,48 @@ def copy_file(src_simple, dst_simple, package, filename):
     Copy *package*/*filename*, along with its accompanying ``.metadata``
     file (if present), from *src_simple* to *dst_simple*, creating the
     destination package directory as required. Symlinks (e.g. the armv6l
-    hard-links to armv7l wheels) are preserved as symlinks rather than being
+    links to armv7l wheels) are preserved as symlinks rather than being
     dereferenced.
+
+    Each file is copied to a temporary name and renamed into place once
+    both copies are complete, so a copy already in *dst_simple* (e.g. a
+    duplicate left by an interrupted run) is replaced rather than causing
+    an error, and is never removed if the copy fails.
 
     Returns ``True`` if the file was copied, or ``False`` if it was missing
     from *src_simple*. Any other :exc:`OSError` (e.g. the destination
-    running out of space) is re-raised after removing any partially written
-    copies from *dst_simple*.
+    running out of space) is re-raised after removing any temporary copies
+    from *dst_simple*.
     """
     src_file = src_simple / package / filename
     dst_file = dst_simple / package / filename
     src_metadata = src_file.with_name(src_file.name + '.metadata')
     dst_metadata = dst_file.with_name(dst_file.name + '.metadata')
     try:
-        ensure_package_dir(dst_simple, package)
-        shutil.copy2(src_file, dst_file, follow_symlinks=False)
+        src_file.lstat()
     except FileNotFoundError:
         return False
-    except OSError:
-        dst_file.unlink(missing_ok=True)
-        raise
     try:
-        shutil.copy2(src_metadata, dst_metadata, follow_symlinks=False)
+        src_metadata.lstat()
     except FileNotFoundError:
-        pass
+        src_metadata = None
+    copies = [(src_file, dst_file)]
+    if src_metadata is not None:
+        copies.append((src_metadata, dst_metadata))
+    temps = []
+    try:
+        ensure_package_dir(dst_simple, package)
+        for src, dst in copies:
+            tmp = dst.with_name('.' + dst.name + '.tmp')
+            temps.append(tmp)
+            tmp.unlink(missing_ok=True)
+            shutil.copy2(src, tmp, follow_symlinks=False)
+        # Metadata first, so the wheel never appears without it
+        for (src, dst), tmp in reversed(list(zip(copies, temps))):
+            os.replace(tmp, dst)
     except OSError:
-        dst_metadata.unlink(missing_ok=True)
-        dst_file.unlink(missing_ok=True)
+        for tmp in temps:
+            tmp.unlink(missing_ok=True)
         raise
     return True
 

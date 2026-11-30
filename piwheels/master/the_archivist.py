@@ -33,6 +33,7 @@ Defines the :class:`TheArchivist` task; see class for more details.
     :members:
 """
 
+import errno
 from datetime import timedelta
 from pathlib import Path
 from itertools import groupby
@@ -172,6 +173,10 @@ class TheArchivist(tasks.PauseableTask):
                      verb, min_free):
         # candidates is a list of (package, filename) tuples, ordered by
         # package (see get_archive_candidates/get_unarchive_candidates)
+        self.logger.info(
+            'found %d files in %d packages for %s',
+            len(candidates), len({package for package, _ in candidates}),
+            verb)
         for package, group in groupby(candidates, key=itemgetter(0)):
             if self.quitting:
                 self.logger.warning('stopped %s during shutdown', verb)
@@ -186,23 +191,32 @@ class TheArchivist(tasks.PauseableTask):
                 return
             filenames = [filename for _, filename in group]
             moved = []
-            failed = False
+            error = None
             for filename in filenames:
                 try:
                     if copy_file(src_simple, dst_simple, package, filename):
                         moved.append(filename)
                 except OSError as exc:
-                    self.logger.error(
-                        'stopped %s: failed to copy %s/%s: %s',
-                        verb, package, filename, exc)
-                    failed = True
+                    error = exc
                     break
-            if failed:
-                # Still record whatever was copied before the failure, then
-                # give up on this pass
+            if error is not None:
+                # Still record whatever was copied before the failure
                 self._commit_moves(package, moved, src_simple, new_location,
                                    verb)
-                return
+                if (error.errno in (errno.ENOSPC, errno.EDQUOT) or
+                        not archive_mounted(self.archive_dir,
+                                            self.output_path)):
+                    # Every other package would fail the same way
+                    self.logger.error(
+                        'stopped %s: failed to copy %s/%s: %s',
+                        verb, package, filename, error)
+                    return
+                # Most likely a problem with this one file; carry on with
+                # the other packages, retrying this one on the next run
+                self.logger.error(
+                    'skipped rest of %s while %s: failed to copy %s: %s',
+                    package, verb, filename, error)
+                continue
             if len(moved) < len(filenames):
                 self.logger.warning(
                     '%d of %d files for %s not found while %s',
@@ -219,7 +233,8 @@ class TheArchivist(tasks.PauseableTask):
         # below leaves a harmless duplicate, never a dangling database
         # reference
         self.db.set_files_location(moved, new_location)
-        self.web_queue.send_msg('PROJECT', package)
+        # BOTH, not PROJECT: the simple index is what links to the files
+        self.web_queue.send_msg('BOTH', package)
         self.web_queue.recv_msg()
         for filename in moved:
             delete_file(src_simple, package, filename)

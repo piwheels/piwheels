@@ -103,7 +103,7 @@ def test_do_archive_run_archives_unpopular_files(db, task, archivist_config,
     assert set(db.execute(
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.ARCHIVE_LOCATION,)}
-    task.web_queue.send_msg.assert_called_once_with('PROJECT', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
     task.web_queue.recv_msg.assert_called_once()
 
 
@@ -132,7 +132,7 @@ def test_do_archive_run_unarchives_popular_files(db, task, archivist_config,
     assert set(db.execute(
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.MASTER_LOCATION,)}
-    task.web_queue.send_msg.assert_called_once_with('PROJECT', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
 
 
 def test_do_archive_run_skips_missing_files(db, task, archivist_config,
@@ -248,11 +248,84 @@ def test_do_archive_run_stops_on_copy_failure(db, task, archivist_config,
         filenames[0]: const.ARCHIVE_LOCATION,
         filenames[1]: const.MASTER_LOCATION,
     }
-    task.web_queue.send_msg.assert_called_once_with('PROJECT', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+
+
+def test_do_archive_run_skips_package_on_copy_failure(db, task,
+                                                      archivist_config,
+                                                      with_files, caplog):
+    # A failure that isn't about space or the mount (e.g. a bad file) skips
+    # that package and carries on with the rest
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    filenames = sorted(s.filename for s in with_files)
+    for filename in filenames:
+        make_file(master_simple, 'foo', filename)
+    make_file(master_simple, 'bar', 'bar-1.0-py3-none-any.whl')
+    candidates = [('bar', 'bar-1.0-py3-none-any.whl')] + [
+        ('foo', filename) for filename in filenames]
+
+    real_copy2 = shutil.copy2
+    def copy2(src, dst, **kwargs):
+        if Path(src).name == 'bar-1.0-py3-none-any.whl':
+            raise OSError(errno.EPERM, 'Operation not permitted')
+        return real_copy2(src, dst, **kwargs)
+
+    with mock.patch('piwheels.archive.shutil.copy2', side_effect=copy2), \
+            mock.patch.object(task.db, 'get_archive_candidates',
+                              return_value=candidates):
+        task.do_archive_run()
+
+    assert (master_simple / 'bar' / 'bar-1.0-py3-none-any.whl').exists()
+    assert not (archive_simple / 'bar').exists() or \
+        not list((archive_simple / 'bar').iterdir())
+    for filename in filenames:
+        assert (archive_simple / 'foo' / filename).exists()
+        assert not (master_simple / 'foo' / filename).exists()
+    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+    assert logged(caplog, 'skipped rest of bar while archiving')
+    assert logged(caplog, 'finished archive run')
+
+
+def test_do_archive_run_stops_when_mount_lost(db, task, archivist_config,
+                                              with_files, caplog):
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    make_file(master_simple, 'bar', 'bar-1.0-py3-none-any.whl')
+    filenames = sorted(s.filename for s in with_files)
+    for filename in filenames:
+        make_file(master_simple, 'foo', filename)
+    candidates = [('bar', 'bar-1.0-py3-none-any.whl')] + [
+        ('foo', filename) for filename in filenames]
+
+    def copy2(src, dst, **kwargs):
+        raise OSError(errno.ENOTCONN, 'Transport endpoint is not connected')
+
+    with mock.patch('piwheels.archive.shutil.copy2', side_effect=copy2), \
+            mock.patch('piwheels.master.the_archivist.archive_mounted',
+                       side_effect=[True, False]), \
+            mock.patch.object(task.db, 'get_archive_candidates',
+                              return_value=candidates):
+        task.do_archive_run()
+
+    for filename in filenames:
+        assert (master_simple / 'foo' / filename).exists()
+    task.web_queue.send_msg.assert_not_called()
+    assert logged(caplog, 'stopped archiving: failed to copy bar/')
 
 
 def logged(caplog, prefix):
     return any(r.getMessage().startswith(prefix) for r in caplog.records)
+
+
+def test_do_archive_run_logs_candidate_counts(db, task, archivist_config,
+                                              with_files, caplog):
+    candidates = [('bar', 'bar-1.0.whl'), ('foo', 'foo-1.0.whl'),
+                  ('foo', 'foo-2.0.whl')]
+    with mock.patch.object(task.db, 'get_archive_candidates',
+                           return_value=candidates):
+        task.do_archive_run()
+    assert logged(caplog, 'found 3 files in 2 packages for archiving')
+    assert logged(caplog, 'found 0 files in 0 packages for unarchiving')
 
 
 def test_first_run_delayed(task):

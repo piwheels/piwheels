@@ -100,9 +100,14 @@ Safeguards
   minutes.
 * A database error abandons the current run without stopping the master;
   the next run reconnects.
-* If a copy fails (for example because the destination ran out of space),
-  the partial copy is removed, any files already copied for that package are
-  recorded as moved, and the rest of the pass is abandoned.
+* Files are copied under a temporary name and renamed into place, so a
+  duplicate left at the destination by an earlier run is replaced, and is
+  never removed if the copy fails.
+* If a copy fails, any temporary copy is removed and any files already
+  copied for that package are recorded as moved. The rest of that package is
+  skipped until the next run, and the pass carries on with the next package.
+  If the destination ran out of space or the archive is no longer mounted,
+  the rest of the pass is abandoned instead.
 
 .. _archive-delete:
 

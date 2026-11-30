@@ -27,6 +27,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
+import os
 import errno
 import shutil
 from pathlib import Path
@@ -35,7 +36,7 @@ from unittest import mock
 import pytest
 
 from piwheels import __version__
-from piwheels.archive import main, archive_mounted
+from piwheels.archive import main, archive_mounted, copy_file
 
 
 GB = 2**30
@@ -157,6 +158,70 @@ def test_copy_failure(dirs, disk_free):
     assert (archive / 'simple' / 'foo' / 'foo-1.0-py3-none-any.whl').exists()
     assert not (
         archive / 'simple' / 'foo' / 'foo-2.0-py3-none-any.whl').exists()
+
+
+def simple_dirs(tmpdir):
+    src = Path(str(tmpdir.mkdir('src')))
+    dst = Path(str(tmpdir.mkdir('dst')))
+    (src / 'foo').mkdir()
+    return src, dst
+
+
+def test_copy_file(tmpdir):
+    src, dst = simple_dirs(tmpdir)
+    (src / 'foo' / 'foo.whl').write_bytes(b'wheel')
+    (src / 'foo' / 'foo.whl.metadata').write_bytes(b'meta')
+    assert copy_file(src, dst, 'foo', 'foo.whl')
+    assert (dst / 'foo' / 'foo.whl').read_bytes() == b'wheel'
+    assert (dst / 'foo' / 'foo.whl.metadata').read_bytes() == b'meta'
+    assert sorted(p.name for p in (dst / 'foo').iterdir()) == [
+        'foo.whl', 'foo.whl.metadata']
+
+
+def test_copy_file_missing(tmpdir):
+    src, dst = simple_dirs(tmpdir)
+    assert not copy_file(src, dst, 'foo', 'foo.whl')
+    assert not (dst / 'foo').exists()
+
+
+def test_copy_file_replaces_existing(tmpdir):
+    # Duplicates left by an interrupted run are replaced, symlinks included
+    # (os.symlink can't overwrite, which used to fail the copy)
+    src, dst = simple_dirs(tmpdir)
+    (src / 'foo' / 'foo-armv7l.whl').write_bytes(b'wheel')
+    (src / 'foo' / 'foo-armv6l.whl').symlink_to('foo-armv7l.whl')
+    (src / 'foo' / 'foo-armv6l.whl.metadata').symlink_to(
+        'foo-armv7l.whl.metadata')
+    (dst / 'foo').mkdir()
+    (dst / 'foo' / 'foo-armv7l.whl').write_bytes(b'old')
+    (dst / 'foo' / 'foo-armv6l.whl').symlink_to('foo-armv7l.whl')
+    (dst / 'foo' / 'foo-armv6l.whl.metadata').symlink_to('elsewhere')
+    assert copy_file(src, dst, 'foo', 'foo-armv7l.whl')
+    assert copy_file(src, dst, 'foo', 'foo-armv6l.whl')
+    assert (dst / 'foo' / 'foo-armv7l.whl').read_bytes() == b'wheel'
+    assert os.readlink(dst / 'foo' / 'foo-armv6l.whl') == 'foo-armv7l.whl'
+    assert os.readlink(dst / 'foo' / 'foo-armv6l.whl.metadata') == \
+        'foo-armv7l.whl.metadata'
+
+
+def test_copy_file_failure_keeps_existing(tmpdir):
+    src, dst = simple_dirs(tmpdir)
+    (src / 'foo' / 'foo.whl').write_bytes(b'wheel')
+    (src / 'foo' / 'foo.whl.metadata').write_bytes(b'meta')
+    (dst / 'foo').mkdir()
+    (dst / 'foo' / 'foo.whl').write_bytes(b'old')
+    real_copy2 = shutil.copy2
+    def copy2(src, dst, **kwargs):
+        if Path(src).name == 'foo.whl.metadata':
+            Path(dst).write_bytes(b'partial')
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return real_copy2(src, dst, **kwargs)
+    with mock.patch('piwheels.archive.shutil.copy2', side_effect=copy2):
+        with pytest.raises(OSError):
+            copy_file(src, dst, 'foo', 'foo.whl')
+    # The existing copy is untouched and no temporary files are left behind
+    assert [p.name for p in (dst / 'foo').iterdir()] == ['foo.whl']
+    assert (dst / 'foo' / 'foo.whl').read_bytes() == b'old'
 
 
 def fake_stat(devices):
