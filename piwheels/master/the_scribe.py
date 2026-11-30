@@ -295,7 +295,7 @@ class TheScribe(tasks.PauseableTask):
                 page.file.write(self.templates['sitemap_page'](
                     packages=packages)
                 )
-        dt = datetime.now()
+        dt = datetime.now(UTC)
         with AtomicReplaceFile(self.output_path / 'sitemap.xml',
                              encoding='utf-8') as sitemap:
           sitemap.file.write(self.templates['sitemap_index'](
