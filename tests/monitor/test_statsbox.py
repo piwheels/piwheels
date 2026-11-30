@@ -159,9 +159,11 @@ def master_state(*stats):
 def test_master_stats_box():
     box = MasterStatsBox()
     box.update(master_state(
-        master_stats(),
+        master_stats(new_last_hour=530),
         master_stats(timestamp=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+                     new_last_hour=412,
                      archive_size=4 * TB, archive_free=300 * GB)))
+    assert label(box.releases_bar).endswith(' 412 (max 530)')
     assert label(box.disk_bar).endswith(' 50 GB free / 1.0 TB')
     assert label(box.memory_bar).endswith(' 1.0 GB free / 4.0 GB')
     assert label(box.archive_bar).endswith(' 300 GB free / 4.0 TB')
@@ -171,6 +173,12 @@ def test_master_stats_box_no_archive():
     box = MasterStatsBox()
     box.update(master_state(master_stats()))
     assert render(box.archive_bar, 10) == '╌' * 10
+
+
+def test_master_stats_box_no_stats():
+    box = MasterStatsBox()
+    box.update(master_state())
+    assert render(box.releases_bar, 10) == '╌' * 10
 
 
 def test_master_state_archive_alert():

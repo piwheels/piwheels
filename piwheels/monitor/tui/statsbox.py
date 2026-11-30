@@ -93,6 +93,7 @@ def usage_bar(**kwargs):
 LOAD_FORMAT = ' {value:.1f} (max {high:.1f})'
 TEMPERATURE_FORMAT = ' {value:.0f}°C ({low:.0f}-{high:.0f})'
 DOWNLOADS_FORMAT = ' {value:,} (max {high:,})'
+RELEASES_FORMAT = DOWNLOADS_FORMAT
 
 
 class MasterStatsBox(wdg.WidgetWrap):
@@ -110,6 +111,7 @@ class MasterStatsBox(wdg.WidgetWrap):
         self.builds_bar = wdg.RatioBar()
         self.queue_bar = wdg.RatioBar()
         self.downloads_bar = wdg.GraphBar(minimum=0, format=DOWNLOADS_FORMAT)
+        self.releases_bar = wdg.GraphBar(minimum=0, format=RELEASES_FORMAT)
         self.builds_size_label = wdg.Text('-')
         self.builds_time_label = wdg.Text('-')
         self.files_count_label = wdg.Text('-')
@@ -125,6 +127,7 @@ class MasterStatsBox(wdg.WidgetWrap):
                             wdg.Text('Build Time'),
                             wdg.Text('File Count'),
                             wdg.Text('Queue'),
+                            wdg.Text(''),
                         ])),
                         wdg.Pile([
                             self.board_label,
@@ -134,8 +137,10 @@ class MasterStatsBox(wdg.WidgetWrap):
                             self.builds_time_label,
                             self.files_count_label,
                             self.queue_bar,
+                            wdg.Text(''),
                         ]),
                         (12, wdg.Pile([
+                            wdg.Text('Releases/hr'),
                             wdg.Text('Builds/hr'),
                             wdg.Text('Downloads/hr'),
                             wdg.Text('Temperature'),
@@ -145,6 +150,7 @@ class MasterStatsBox(wdg.WidgetWrap):
                             wdg.Text('Memory'),
                         ])),
                         wdg.Pile([
+                            self.releases_bar,
                             self.builds_bar,
                             self.downloads_bar,
                             self.temperature_bar,
@@ -174,6 +180,7 @@ class MasterStatsBox(wdg.WidgetWrap):
             self.queue_bar.update({})
             self.builds_bar.update({})
             self.downloads_bar.update(())
+            self.releases_bar.update(())
             self.load_bar.update(())
             self.temperature_bar.update(())
             self.builds_size_label.set_text('-')
@@ -197,6 +204,9 @@ class MasterStatsBox(wdg.WidgetWrap):
             self.queue_bar.update(filter_stats(state.stats[-1].builds_pending))
             self.builds_bar.update(filter_stats(state.stats[-1].builds_last_hour))
             self.downloads_bar.update(extract(state.stats, 'downloads_last_hour'))
+            # Versions PyPI released in the last hour, as recorded by
+            # CloudGazer (so this drops if CloudGazer falls behind)
+            self.releases_bar.update(extract(state.stats, 'new_last_hour'))
             self.load_bar.update(extract(state.stats, 'load_average'))
             self.temperature_bar.update(extract(state.stats, 'cpu_temp'))
             self.builds_size_label.set_text(format_size(latest.builds_size))
