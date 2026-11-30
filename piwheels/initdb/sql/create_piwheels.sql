@@ -20,7 +20,7 @@ CREATE TABLE configuration (
     CONSTRAINT config_pk PRIMARY KEY (id)
 );
 
-INSERT INTO configuration(id, version) VALUES (1, '0.29');
+INSERT INTO configuration(id, version) VALUES (1, '0.30');
 GRANT SELECT ON configuration TO {username};
 
 -- packages
@@ -93,12 +93,17 @@ GRANT SELECT ON versions TO {username};
 -- should attempt to build. This table must be populated with rows for anything
 -- to be built. In addition, there must be at least one slave for each defined
 -- ABI. Typical values are "cp34m", "cp35m", etc. Special ABIs like "none" must
--- NOT be included in the table.
+-- NOT be included in the table. The "minor" column is the Python 3 minor
+-- version of the ABI (e.g. 9 for "cp39", 11 for "cp311"), derived from the tag,
+-- so that ABIs can be compared in order (as strings, "cp39" > "cp311").
 -------------------------------------------------------------------------------
 
 CREATE TABLE build_abis (
     abi_tag         VARCHAR(100) NOT NULL,
     skip            VARCHAR(100) DEFAULT '' NOT NULL,
+    minor           INTEGER GENERATED ALWAYS AS (
+                        CAST(SUBSTRING(abi_tag FROM '^cp3([0-9]+)') AS INTEGER)
+                    ) STORED,
 
     CONSTRAINT build_abis_pk PRIMARY KEY (abi_tag),
     CONSTRAINT build_abis_none_ck CHECK (abi_tag <> 'none')
@@ -647,9 +652,12 @@ AS $sql$
                     -- file with requested ABI
                     WHEN b.status AND f.abi_tag = ba.abi_tag THEN 4
                     -- Good case: builder of unexpected ABI produced compatible
-                    -- build
+                    -- build. A "none" wheel counts for every ABI, matching
+                    -- the build queue (see builds_pending); an "abi3" wheel
+                    -- only for the same or later Python versions
                     WHEN b.status AND f.abi_tag = 'none' THEN 3
-                    WHEN b.status AND f.abi_tag = 'abi3' THEN 3
+                    WHEN b.status AND f.abi_tag = 'abi3'
+                        AND bb.minor <= ba.minor THEN 3
                     -- Skipped package/version with no build, or pending build
                     WHEN b.status IS NULL THEN 1
                     -- Irrelevant cases
@@ -684,12 +692,35 @@ AS $sql$
             packages p
             JOIN versions v USING (package)
             CROSS JOIN build_abis ba
+            -- All builds of the version; the scores above decide which are
+            -- relevant to each ABI
             LEFT JOIN builds b
                 ON b.package = v.package
                 AND b.version = v.version
-                -- TODO The <= comparison is *way* too simplisitic
-                AND b.abi_tag <= ba.abi_tag
             LEFT JOIN files f USING (build_id)
+            LEFT JOIN build_abis bb ON bb.abi_tag = b.abi_tag
+        WHERE ba.skip = ''
+        AND v.package = pkg
+
+        UNION ALL
+
+        -- A baseline "no build" row for every version and ABI, so that each
+        -- ABI appears in the output even when all of the version's builds
+        -- are irrelevant to it (e.g. a failed build for another ABI)
+        SELECT
+            v.version,
+            NULL AS build_id,
+            0 AS score,
+            ba.abi_tag AS calc_abi_tag,
+            CASE
+                WHEN p.skip <> '' THEN 'skip'
+                WHEN v.skip <> '' THEN 'skip'
+                ELSE 'pending'
+            END AS calc_status
+        FROM
+            packages p
+            JOIN versions v USING (package)
+            CROSS JOIN build_abis ba
         WHERE ba.skip = ''
         AND v.package = pkg
     ),

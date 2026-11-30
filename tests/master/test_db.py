@@ -377,7 +377,125 @@ def test_get_version_skip(db_intf, with_package_version):
 
 
 def test_get_project_data(db_intf, with_files, project_data):
+    # Every active ABI appears, including those with no relevant build (#312)
+    for release in project_data['releases'].values():
+        release['abis']['cp35m'] = {'build_id': None, 'status': 'pending'}
     assert db_intf.get_project_data('foo') == project_data
+
+
+@pytest.fixture()
+def abi_db(db, with_schema):
+    # The current set of ABIs: cp39 is no longer built, but its builds remain
+    with db.begin():
+        db.execute(
+            "INSERT INTO build_abis (abi_tag, skip) VALUES "
+            "('cp39', 'EOL'), ('cp311', ''), ('cp313', '')")
+        db.execute("INSERT INTO packages (package) VALUES ('foo')")
+    return db
+
+
+def add_version(db, version, skip=''):
+    with db.begin():
+        db.execute(
+            "INSERT INTO versions (package, version, skip) "
+            "VALUES ('foo', %s, %s)", (version, skip))
+
+
+def add_build(db, version, abi_tag, status=True, file_abi=None):
+    with db.begin():
+        build_id = db.execute(
+            "INSERT INTO builds "
+            "(package, version, built_by, duration, status, abi_tag) "
+            "VALUES ('foo', %s, 1, INTERVAL '1 minute', %s, %s) "
+            "RETURNING build_id", (version, status, abi_tag)).scalar()
+        if file_abi is not None:
+            platform = 'any' if file_abi == 'none' else 'linux_armv7l'
+            py_tag = {'none': 'py3', 'abi3': 'cp311'}.get(file_abi, abi_tag)
+            filename = 'foo-{v}-{py}-{abi}-{plat}.whl'.format(
+                v=version, py=py_tag, abi=file_abi, plat=platform)
+            db.execute(
+                "INSERT INTO files (filename, build_id, filesize, filehash, "
+                "package_tag, package_version_tag, py_version_tag, abi_tag, "
+                "platform_tag) VALUES (%s, %s, 1, %s, 'foo', %s, %s, %s, %s)",
+                (filename, build_id, '0' * 64, version, py_tag, file_abi,
+                 platform))
+    return build_id
+
+
+def abi_statuses(db_intf, version):
+    return {
+        abi: data['status']
+        for abi, data in
+        db_intf.get_project_data('foo')['releases'][version]['abis'].items()
+    }
+
+
+def test_build_abis_minor(db_intf, abi_db):
+    assert dict(list(abi_db.execute(
+        "SELECT abi_tag, minor FROM build_abis"))) == {
+            'cp39': 9, 'cp311': 11, 'cp313': 13}
+
+
+def test_project_data_none_wheel_from_older_abi(db_intf, abi_db):
+    # A pure-Python wheel built on cp39 counts for later ABIs (as it does in
+    # the build queue) rather than showing them as pending forever (#312)
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp39', file_abi='none')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'success', 'cp313': 'success'}
+
+
+def test_project_data_none_wheel_from_newer_abi(db_intf, abi_db):
+    # The build queue counts a "none" wheel for every ABI, so it isn't
+    # rebuilt for older ABIs; the page agrees
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp313', file_abi='none')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'success', 'cp313': 'success'}
+
+
+def test_project_data_failure_for_other_abi(db_intf, abi_db):
+    # A failed build for one ABI leaves the other pending, rather than
+    # missing from the output (#312)
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp311', status=False)
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'fail', 'cp313': 'pending'}
+
+
+def test_project_data_compiled_wheel_for_other_abi(db_intf, abi_db):
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp311', file_abi='cp311')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'success', 'cp313': 'pending'}
+
+
+def test_project_data_abi3_wheel(db_intf, abi_db):
+    # An abi3 wheel works on the same and later Python versions only
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp313', file_abi='abi3')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'pending', 'cp313': 'success'}
+    add_version(abi_db, '2.0')
+    add_build(abi_db, '2.0', 'cp311', file_abi='abi3')
+    assert abi_statuses(db_intf, '2.0') == {
+        'cp311': 'success', 'cp313': 'success'}
+
+
+def test_project_data_superseded_build(db_intf, abi_db):
+    # A later build of the same pure-Python wheel takes over its file row,
+    # leaving the earlier build with no files; the ABI still shows success
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp311')
+    add_build(abi_db, '1.0', 'cp313', file_abi='none')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'success', 'cp313': 'success'}
+
+
+def test_project_data_skipped_version(db_intf, abi_db):
+    add_version(abi_db, '1.0', skip='binary only')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'skip', 'cp313': 'skip'}
 
 
 def test_delete_build(db_intf, db, with_files, build_state_hacked):
