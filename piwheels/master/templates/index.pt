@@ -55,12 +55,9 @@ $ rm -rf testpip/</pre>
 
       <table class="box">
         <tr><th>Raspberry Pi OS version</th><th>Python version</th><th>Status</th></tr>
-        <tr><td>Jessie</td><td>Python 3.4</td><td class="skip" title="Inactive (end of life)"></td></tr>
-        <tr><td>Stretch</td><td>Python 3.5</td><td class="skip" title="Inactive (end of life)"></td></tr>
-        <tr><td>Buster</td><td>Python 3.7</td><td class="skip" title="Inactive (end of life)"></td></tr>
-        <tr><td>Bullseye</td><td>Python 3.9</td><td class="skip" title="Inactive (end of life)"></td></tr>
-        <tr><td>Bookworm</td><td>Python 3.11</td><td class="success" title="Active"></td></tr>
-        <tr><td>Trixie</td><td>Python 3.13</td><td class="success" title="Active"></td></tr>
+        <tr tal:repeat="(debian, python, skip) abis"><td>${debian}</td><td>${python}</td><td
+            tal:condition="not skip" class="success" title="Active"></td><td
+            tal:condition="skip" class="skip" title="Inactive (end of life)"></td></tr>
       </table>
 
       <p>See each package's <a href="/packages.html">project page</a> for

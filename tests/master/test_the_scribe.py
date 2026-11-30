@@ -46,6 +46,9 @@ from piwheels.master.the_scribe import TheScribe, AtomicReplaceFile
 
 UTC = timezone.utc
 
+# What the database returns for the ABIs of with_build_abis (see conftest)
+ABI_INFO = [['cp34m', 'Jessie', 4, 'eol'], ['cp35m', 'Stretch', 5, '']]
+
 
 @pytest.fixture()
 def task(request, zmq_context, master_config, db_queue):
@@ -158,6 +161,8 @@ def test_scribe_second_start(db_queue, task, master_config):
     (root / 'simple' / 'index.html').touch()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     db_queue.check()
     assert (root / 'simple').exists() and (root / 'simple').is_dir()
@@ -171,6 +176,8 @@ def test_scribe_second_start(db_queue, task, master_config):
 def test_bad_request(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     scribe_queue.send(b'FOO')
     e = Event()
     task.logger = mock.Mock()
@@ -185,18 +192,35 @@ def test_bad_request(db_queue, task, scribe_queue, master_config):
 def test_write_homepage(db_queue, task, scribe_queue, master_config, stats_data):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     scribe_queue.send_msg('HOME', stats_data.as_message())
     task.once()
+    # The homepage refreshes the ABI details; an ABI with no Debian name
+    # isn't listed
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO + [['cp27mu', None, None, 'eol']])
     task.poll(0)
     db_queue.check()
     root = Path(master_config.output_path)
     assert (root / 'index.html').exists() and (root / 'index.html').is_file()
     assert scribe_queue.recv_msg() == ('DONE', None)
+    rows = [
+        [td.get_text() or td.get('title') for td in tr.find_all('td')]
+        for tr in make_bs(root / 'index.html').find(
+            'table', class_='box').find_all('tr')[1:]
+    ]
+    assert rows == [
+        ['Jessie', 'Python 3.4', 'Inactive (end of life)'],
+        ['Stretch', 'Python 3.5', 'Active'],
+    ]
 
 
 def test_write_log(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('LOG', (1, 'foo bar baz'))
     task.poll(0)
@@ -214,6 +238,8 @@ def test_write_log(db_queue, task, scribe_queue, master_config):
 def test_write_pkg_index(db_queue, task, scribe_queue, master_config, project_data):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -244,6 +270,8 @@ def test_write_pkg_index(db_queue, task, scribe_queue, master_config, project_da
 def test_write_new_pkg_index(db_queue, task, scribe_queue, master_config, project_data):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', set())
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     root = Path(master_config.output_path)
     simple = root / 'simple' / 'index.html'
@@ -278,6 +306,8 @@ def test_write_pkg_index_with_yanked_files(db_queue, task, scribe_queue, master_
         project_data['releases'][release]['yanked'] = True
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -314,6 +344,8 @@ def test_write_pkg_index_with_requires_python(db_queue, task, scribe_queue, mast
             filedata['requires_python'] = '>=3'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -353,6 +385,8 @@ def test_write_pkg_index_with_yanked_files_and_requires_python(
             filedata['requires_python'] = '>=3'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -388,6 +422,8 @@ def test_write_pkg_index_with_yanked_files_and_requires_python(
 def test_write_pkg_index_with_aliases(db_queue, task, scribe_queue, master_config, project_data):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -420,6 +456,8 @@ def test_write_pkg_index_with_aliases(db_queue, task, scribe_queue, master_confi
 def test_write_pkg_index_with_existing_alias(db_queue, task, scribe_queue, master_config, project_data):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     root = Path(master_config.output_path)
     (root / 'project' / 'foo').mkdir()
@@ -458,6 +496,8 @@ def test_write_pkg_index_external_files(db_queue, task, scribe_queue, master_con
     project_data['releases']['0.1']['files'][filename_2]['location'] = 'https://archive2.piwheels.org'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     root = Path(master_config.output_path)
     (root / 'project' / 'foo').mkdir()
@@ -488,6 +528,8 @@ def test_write_pkg_project_no_files(db_queue, task, scribe_queue, master_config,
         project_data['releases'][release]['files'].clear()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -534,6 +576,8 @@ def test_write_pkg_project_deleted_file(db_queue, task, scribe_queue, master_con
                 abi_data['status'] = 'deleted'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -564,6 +608,8 @@ def test_write_pkg_project_no_deps(db_queue, task, scribe_queue, master_config, 
             filedata['pip_dependencies'] = set()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -584,6 +630,13 @@ def test_write_pkg_project_no_deps(db_queue, task, scribe_queue, master_config, 
     proj_bs = make_bs(project_page)
     h2 = proj_bs.find('h2', id='package')
     assert h2 is not None and h2.text == 'foo'
+    # ABI column headings come from the database, in Python version order
+    headings = [
+        th.get_text(' ', strip=True)
+        for th in proj_bs.find('table', id='releases-table').find_all('th')
+        if th.find('small')
+    ]
+    assert headings == ['Jessie Python 3.4', 'Stretch Python 3.5']
     p = proj_bs.find('p', id='description')
     assert p is not None and p.text == 'Some description'
     pip_deps_ul = proj_bs.find('ul', id='pipdeps')
@@ -636,6 +689,8 @@ def test_write_pkg_project_external_files(db_queue, task, scribe_queue, master_c
     project_data['releases']['0.1']['files'][filename_2]['location'] = 'https://archive2.piwheels.org'
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -699,6 +754,8 @@ def test_write_pkg_project_with_deps(db_queue, task, scribe_queue, master_config
             filedata['apt_dependencies'] = {'libfoo'}
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -775,6 +832,8 @@ def test_write_pkg_project_yanked(db_queue, task, scribe_queue, master_config, p
             filedata['apt_dependencies'] = set()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -837,6 +896,8 @@ def test_write_pkg_project_prerelease(db_queue, task, scribe_queue, master_confi
             filedata['apt_dependencies'] = set()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -895,6 +956,8 @@ def test_write_pkg_project_yanked_prerelease(db_queue, task, scribe_queue, maste
             filedata['apt_dependencies'] = set()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
@@ -953,6 +1016,8 @@ def test_write_pkg_project_yanked_prerelease(db_queue, task, scribe_queue, maste
 def test_write_search_index(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo', 'bar'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     search_index = {
         'foo': (10, 100),
@@ -974,6 +1039,8 @@ def test_write_search_index(db_queue, task, scribe_queue, master_config):
 def test_delete_package(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', 'foo')
     db_queue.expect('GETPKGNAMES', 'foo')
@@ -1005,6 +1072,8 @@ def test_delete_package(db_queue, task, scribe_queue, master_config):
 def test_delete_package_with_aliases(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', 'foo')
     db_queue.expect('GETPKGNAMES', 'foo')
@@ -1040,6 +1109,8 @@ def test_delete_package_fail(db_queue, task, scribe_queue, master_config):
     task.logger = mock.Mock()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', 'foo')
     db_queue.expect('GETPKGNAMES', 'foo')
@@ -1081,6 +1152,8 @@ def test_delete_package_missing_file(db_queue, task, scribe_queue, master_config
     task.logger = mock.Mock()
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', 'foo')
     db_queue.expect('GETPKGNAMES', 'foo')
@@ -1131,6 +1204,8 @@ def test_delete_version(db_queue, task, scribe_queue, master_config, project_dat
     }
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELVER', ['foo', '0.1'])
     db_queue.expect('VERFILES', ['foo', '0.1'])
@@ -1193,6 +1268,8 @@ def test_delete_version_missing_file(db_queue, task, scribe_queue, master_config
     }
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELVER', ['foo', '0.1'])
     db_queue.expect('VERFILES', ['foo', '0.1'])
@@ -1239,6 +1316,8 @@ def test_delete_files(db_queue, task, scribe_queue, master_config, project_data)
     project_data['releases']['0.1']['files'] = {}
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     root = Path(master_config.output_path)
     simple = root / 'simple' / 'foo'
@@ -1289,6 +1368,8 @@ def _version_files(project_data):
 def _delete_version_0_1(db_queue, task, scribe_queue, project_data, old_files):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELVER', ['foo', '0.1'])
     db_queue.expect('VERFILES', ['foo', '0.1'])
@@ -1376,6 +1457,8 @@ def test_delete_package_from_archive(db_queue, archive_task, scribe_queue,
                                      master_config, archive_mounted):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     archive_task.once()
     root = Path(master_config.output_path)
     index = root / 'simple' / 'foo'
@@ -1409,6 +1492,8 @@ def test_delete_package_from_archive(db_queue, archive_task, scribe_queue,
 def test_delete_package_also_deletes_metadata(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', 'foo')
     db_queue.expect('GETPKGNAMES', 'foo')
@@ -1443,6 +1528,8 @@ def test_delete_package_null(db_queue, task, scribe_queue, master_config):
     # this should never happen, but just in case...
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {''})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
     task.once()
     scribe_queue.send_msg('DELPKG', '')
     root = Path(master_config.output_path)

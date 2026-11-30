@@ -5,6 +5,18 @@ ALTER TABLE build_abis
         CAST(SUBSTRING(abi_tag FROM '^cp3([0-9]+)') AS INTEGER)
     ) STORED;
 
+ALTER TABLE build_abis
+    ADD COLUMN debian VARCHAR(100) DEFAULT NULL;
+
+UPDATE build_abis SET debian = CASE abi_tag
+        WHEN 'cp34m' THEN 'Jessie'
+        WHEN 'cp35m' THEN 'Stretch'
+        WHEN 'cp37m' THEN 'Buster'
+        WHEN 'cp39'  THEN 'Bullseye'
+        WHEN 'cp311' THEN 'Bookworm'
+        WHEN 'cp313' THEN 'Trixie'
+    END;
+
 DROP FUNCTION get_project_data(TEXT);
 
 CREATE FUNCTION get_project_data(pkg TEXT)

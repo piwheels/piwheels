@@ -386,7 +386,7 @@ def abi_db(db, with_schema):
     with db.begin():
         db.execute(
             "INSERT INTO build_abis (abi_tag, skip) VALUES "
-            "('cp39', 'EOL'), ('cp311', ''), ('cp313', '')")
+            "('cp27mu', 'eol'), ('cp39', 'eol'), ('cp311', ''), ('cp313', '')")
         db.execute("INSERT INTO packages (package) VALUES ('foo')")
     return db
 
@@ -407,7 +407,10 @@ def add_build(db, version, abi_tag, status=True, file_abi=None):
             "RETURNING build_id", (version, status, abi_tag)).scalar()
         if file_abi is not None:
             platform = 'any' if file_abi == 'none' else 'linux_armv7l'
-            py_tag = {'none': 'py3', 'abi3': 'cp311'}.get(file_abi, abi_tag)
+            py_tag = {
+                'none': 'py2.py3' if abi_tag == 'cp27mu' else 'py3',
+                'abi3': 'cp311',
+            }.get(file_abi, abi_tag)
             filename = 'foo-{v}-{py}-{abi}-{plat}.whl'.format(
                 v=version, py=py_tag, abi=file_abi, plat=platform)
             db.execute(
@@ -430,7 +433,21 @@ def abi_statuses(db_intf, version):
 def test_build_abis_minor(db_intf, abi_db):
     assert dict(list(abi_db.execute(
         "SELECT abi_tag, minor FROM build_abis"))) == {
-            'cp39': 9, 'cp311': 11, 'cp313': 13}
+            'cp27mu': None, 'cp39': 9, 'cp311': 11, 'cp313': 13}
+
+
+def test_get_build_abi_info(db_intf, abi_db):
+    with abi_db.begin():
+        abi_db.execute(
+            "UPDATE build_abis SET debian = 'Bookworm' "
+            "WHERE abi_tag = 'cp311'")
+    # In order of Python version; Python 2 (no minor version) last
+    assert db_intf.get_build_abi_info() == [
+        ('cp39', None, 9, 'eol'),
+        ('cp311', 'Bookworm', 11, ''),
+        ('cp313', None, 13, ''),
+        ('cp27mu', None, None, 'eol'),
+    ]
 
 
 def test_project_data_none_wheel_from_older_abi(db_intf, abi_db):
@@ -449,6 +466,19 @@ def test_project_data_none_wheel_from_newer_abi(db_intf, abi_db):
     add_build(abi_db, '1.0', 'cp313', file_abi='none')
     assert abi_statuses(db_intf, '1.0') == {
         'cp311': 'success', 'cp313': 'success'}
+
+
+def test_project_data_python2_builds(db_intf, abi_db):
+    # cp27mu has no minor version; its builds only count for Python 3 ABIs
+    # through "none" wheels, as in the build queue
+    add_version(abi_db, '1.0')
+    add_build(abi_db, '1.0', 'cp27mu', file_abi='none')
+    assert abi_statuses(db_intf, '1.0') == {
+        'cp311': 'success', 'cp313': 'success'}
+    add_version(abi_db, '2.0')
+    add_build(abi_db, '2.0', 'cp27mu', file_abi='cp27mu')
+    assert abi_statuses(db_intf, '2.0') == {
+        'cp311': 'pending', 'cp313': 'pending'}
 
 
 def test_project_data_failure_for_other_abi(db_intf, abi_db):

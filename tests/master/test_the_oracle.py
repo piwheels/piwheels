@@ -376,6 +376,11 @@ def test_get_build_abis(db, with_build_abis, db_client):
     assert db_client.get_build_abis() == {'cp34m', 'cp35m'}
 
 
+def test_get_build_abi_info(db, with_build_abis, db_client):
+    assert db_client.get_build_abi_info() == [
+        ['cp34m', None, 4, ''], ['cp35m', None, 5, '']]
+
+
 def test_get_pypi_serial(db, with_schema, db_client):
     assert db_client.get_pypi_serial() == 0
 

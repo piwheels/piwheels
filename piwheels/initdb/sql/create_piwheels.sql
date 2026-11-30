@@ -95,7 +95,10 @@ GRANT SELECT ON versions TO {username};
 -- ABI. Typical values are "cp34m", "cp35m", etc. Special ABIs like "none" must
 -- NOT be included in the table. The "minor" column is the Python 3 minor
 -- version of the ABI (e.g. 9 for "cp39", 11 for "cp311"), derived from the tag,
--- so that ABIs can be compared in order (as strings, "cp39" > "cp311").
+-- so that ABIs can be compared in order (as strings, "cp39" > "cp311"). The
+-- "debian" column is the name of the Debian (and Raspberry Pi OS) release
+-- providing that Python version, e.g. "Bookworm", for display on the website;
+-- ABIs without one aren't listed there.
 -------------------------------------------------------------------------------
 
 CREATE TABLE build_abis (
@@ -104,6 +107,7 @@ CREATE TABLE build_abis (
     minor           INTEGER GENERATED ALWAYS AS (
                         CAST(SUBSTRING(abi_tag FROM '^cp3([0-9]+)') AS INTEGER)
                     ) STORED,
+    debian          VARCHAR(100) DEFAULT NULL,
 
     CONSTRAINT build_abis_pk PRIMARY KEY (abi_tag),
     CONSTRAINT build_abis_none_ck CHECK (abi_tag <> 'none')
