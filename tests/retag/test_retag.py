@@ -127,6 +127,13 @@ def do_rebuild():
     ('thunes-0.22-= py37-none-any.whl', 'thunes', '0.22', REMOVE),
     ('foo-0.1-py35, py36-none-manylinux_2_36_armv7l.whl', 'foo', '0.1',
      REMOVE),
+    # Bad ABI tags: retaggable platform, but retagging wouldn't help
+    ('reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl', 'reliq', '0.0.43',
+     REMOVE),
+    ('fiftyone_db-1.3.0-py3-none-linux-armv7l.whl', 'fiftyone-db', '1.3.0',
+     REMOVE),
+    ('foo-0.1-cp311-abi3-manylinux_2_36_armv7l.whl', 'foo', '0.1', RETAG),
+    ('foo-0.1-cp37-cp37m-linux_armv7l.whl', 'foo', '0.1', None),
 ])
 def test_classify(filename, package, version, expected):
     result = classify(make_row(filename, package, version))

@@ -131,6 +131,12 @@ The build then fails, with the reason appended to its output, if any wheel:
   usually comes from a bad ``python_tag`` in :file:`setup.cfg`, like
   ``py3  #universal=1`` or ``py35, py36``
 
+* has an ABI tag other than ``none``, ``abi3`` or a CPython ABI (such as
+  ``cp311`` or ``cp37m``). For example, a python tag of ``py3-py3`` gives
+  ``reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl``, whose ABI tag is
+  ``py3``. This is checked after retagging, so such wheels are rejected
+  rather than retagged
+
 * has a package tag that doesn't match the package being built (once both
   are canonicalized; for example ``opengles-0.0.1-py3-none-any.whl`` built
   for ``opengl``)

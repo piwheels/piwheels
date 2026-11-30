@@ -25,7 +25,10 @@ Two kinds of problem are handled:
   equivalents as usual. The original files are then marked deleted.
 
 * **Invalid** wheels have a malformed python or ABI tag (for example
-  ``pgawedge-0.0.7-py35, py36-none-any.whl``), a package or version tag that
+  ``pgawedge-0.0.7-py35, py36-none-any.whl``), an ABI tag other than
+  ``none``, ``abi3`` or a CPython ABI (for example
+  ``reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl``, which isn't retagged
+  because its ABI tag ``py3`` would still be wrong), a package or version tag that
   doesn't match their build (for example ``opengles-0.0.1-py3-none-any.whl``
   built for ``opengl``), or a platform tag that pip on a Raspberry Pi won't
   accept (for example ``manylinux2014_x86_64``, ``win_amd64`` or

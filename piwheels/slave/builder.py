@@ -77,6 +77,10 @@ _MANYLINUX_ARMV7L = re.compile(r'^manylinux(?:1|2010|2014|_\d+_\d+)_armv7l$')
 # "py3  #universal=1" or "py35, py36"
 _VALID_TAG = re.compile(const.VALID_TAG_REGEX)
 
+# The ABI tags pip on a Raspberry Pi will accept (none, abi3, or a CPython
+# ABI); see const.VALID_ABI_REGEX
+_VALID_ABI = re.compile(const.VALID_ABI_REGEX)
+
 
 class BadWheel(Exception):
     pass
@@ -202,14 +206,18 @@ def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
     tags) would be ignored by pip when installing *version* of *package* from
     piwheels, or :data:`None` if it wouldn't be. This happens if the wheel's
     filename has a malformed python, ABI or platform tag, a non-matching
-    package or version tag, or a platform tag that pip on a Raspberry Pi
-    won't accept.
+    package or version tag, or an ABI or platform tag that pip on a Raspberry
+    Pi won't accept.
     """
     for name, tag in (('python', py_tag), ('ABI', abi_tag),
                       ('platform', platform_tag)):
         if not _VALID_TAG.match(tag):
             return 'Wheel %s has malformed %s tag %r; pip would ignore it' % (
                 filename, name, tag)
+    if not _VALID_ABI.match(abi_tag):
+        return (
+            'Wheel %s has ABI tag %r; expected none, abi3 or a CPython ABI '
+            '(e.g. cp311); pip would ignore it' % (filename, abi_tag))
     if canonicalize_name(package_tag) != canonicalize_name(package):
         return (
             'Wheel %s has package tag %r which does not match package %r; '

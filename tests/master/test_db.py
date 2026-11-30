@@ -561,6 +561,11 @@ def test_get_mistagged_files(db_intf, db, with_files):
             'foo-0.1-py3  #universal=1-none-any.whl',
             'foo-0.1-py35, py36-none-any.whl',
             'foo-0.1-py3-no ne-any.whl',
+            # Well-formed but bad ABI tags
+            'foo-0.1-py3-py3-linux_armv7l.whl',
+            # Fine ABI tags
+            'foo-0.1-cp34-abi3-linux_armv7l.whl',
+            'foo-0.1-cp34-cp34m-linux_armv6l.whl',
         ]:
             _insert_file(db, build_id, filename)
         # Deleted files are excluded
@@ -575,6 +580,7 @@ def test_get_mistagged_files(db_intf, db, with_files):
         'foo-0.1-py3  #universal=1-none-any.whl',
         'foo-0.1-py35, py36-none-any.whl',
         'foo-0.1-py3-no ne-any.whl',
+        'foo-0.1-py3-py3-linux_armv7l.whl',
     }
     row, = [r for r in rows if r.platform_tag == 'manylinux_2_36_armv7l']
     assert row.build_id == build_id

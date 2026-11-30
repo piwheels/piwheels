@@ -783,9 +783,9 @@ class Database:
     def get_mistagged_files(self, package=None):
         """
         Returns a list of rows for live (not deleted) files whose tags might
-        make pip ignore them: a malformed python or ABI tag, a platform tag
-        other than ``any``,
-        ``linux_armv7l`` or ``linux_armv6l``, a package tag that doesn't
+        make pip ignore them: a malformed python tag, an ABI tag other than
+        ``none``, ``abi3`` or a CPython ABI, a platform tag other than
+        ``any``, ``linux_armv7l`` or ``linux_armv6l``, a package tag that doesn't
         canonicalize to the build's package, or a version tag that doesn't
         exactly match the build's version. The latter is a cheap pre-filter;
         callers must compare versions properly (see
@@ -816,7 +816,7 @@ class Database:
                 files.c.platform_tag.notin_(
                     ['any', 'linux_armv7l', 'linux_armv6l']),
                 files.c.py_version_tag.op('!~')(const.VALID_TAG_REGEX),
-                files.c.abi_tag.op('!~')(const.VALID_TAG_REGEX),
+                files.c.abi_tag.op('!~')(const.VALID_ABI_REGEX),
                 func.lower(func.regexp_replace(
                     files.c.package_tag, '[-_.]+', '-', 'g'
                 )) != builds.c.package,
