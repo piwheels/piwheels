@@ -42,6 +42,7 @@ applications.
 from datetime import datetime, timedelta, timezone
 from collections import deque
 
+from .. import const
 from ..info import get_pi_info
 from ..states import SlaveStats, MasterStats
 
@@ -58,7 +59,7 @@ class MasterState:
 
     def __init__(self):
         self.killed = False
-        self.stats = deque(maxlen=100)
+        self.stats = deque(maxlen=const.MASTER_STATS_HISTORY)
         self.first_seen = None
         self.last_seen = None
         self.status = 'Doing whatever the master does'  # TODO

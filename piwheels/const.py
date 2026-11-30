@@ -52,6 +52,9 @@ SLAVE_QUEUE = 'tcp://*:5555'
 FILE_QUEUE = 'tcp://*:5556'
 IMPORT_QUEUE = 'ipc:///tmp/piw-import'
 LOG_QUEUE = 'ipc:///tmp/piw-logger'
+# How many master stats readings the master and monitor keep: 6 hours of
+# readings every 10 seconds, so trends such as the build queue show up
+MASTER_STATS_HISTORY = 6 * 60 * 6
 
 # NOTE: The following queues are *not* configurable and should always be an
 # inproc queue

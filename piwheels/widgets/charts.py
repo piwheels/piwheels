@@ -251,7 +251,8 @@ class GraphBar(ur.Widget):
     :meth:`str.format` template or a callable accepting keyword arguments.
     Both receive *min* and *max* (the scale of the bar, which is the range of
     the readings unless *minimum* or *maximum* were given), *low* and *high*
-    (the actual range of the readings), and *value* (the latest reading).
+    (the actual range of the readings), *first* (the oldest reading) and
+    *value* (the latest reading).
     """
     _sizing = frozenset([ur.FLOW])
     ignore_focus = True
@@ -278,6 +279,7 @@ class GraphBar(ur.Widget):
         self._maximum = None
         self._low = None
         self._high = None
+        self._first = None
         self._value = None
         self._history = None
 
@@ -296,6 +298,7 @@ class GraphBar(ur.Widget):
             values = sorted(readings)
             self._low = values[0]
             self._high = values[-1]
+            self._first = readings[0]
             self._value = readings[-1]
             self._minimum = values[0]  if self.minimum is None else self.minimum
             self._maximum = values[-1] if self.maximum is None else self.maximum
@@ -316,7 +319,7 @@ class GraphBar(ur.Widget):
             self._history = history
         else:
             self._minimum = self._maximum = self._history = None
-            self._low = self._high = self._value = None
+            self._low = self._high = self._first = self._value = None
         self._invalidate()
 
     def render(self, size, focus=False):
@@ -330,7 +333,7 @@ class GraphBar(ur.Widget):
 
         fields = dict(
             min=self._minimum, max=self._maximum, low=self._low,
-            high=self._high, value=self._value)
+            high=self._high, first=self._first, value=self._value)
         if isinstance(self._format, str):
             label = self._format.format(**fields)
         else:
