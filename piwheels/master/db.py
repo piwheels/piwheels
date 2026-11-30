@@ -783,11 +783,11 @@ class Database:
     def get_mistagged_files(self, package=None):
         """
         Returns a list of rows for live (not deleted) files whose tags might
-        make pip ignore or misread them: a malformed python tag, an ABI tag other than
-        ``none``, ``abi3`` or a CPython ABI, a platform tag other than
-        ``any``, ``linux_armv7l`` or ``linux_armv6l``, a package tag that
-        doesn't canonicalize to the build's package, or a version tag that
-        doesn't exactly match the build's version. The latter is a cheap
+        make pip ignore or misread them: a malformed python tag, an ABI tag
+        other than ``none``, ``abi3`` or a CPython ABI, a platform tag other
+        than ``any``, ``linux_armv7l`` or ``linux_armv6l``, a package tag
+        that doesn't canonicalize to the build's package, or a version tag
+        that doesn't exactly match the build's version. The latter is a cheap
         pre-filter; callers must compare versions properly (see
         :func:`piwheels.slave.builder.tag_problem`). If *package* is given,
         only that package's files are returned.
