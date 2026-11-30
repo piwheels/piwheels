@@ -317,6 +317,17 @@ def logged(caplog, prefix):
     return any(r.getMessage().startswith(prefix) for r in caplog.records)
 
 
+def test_do_archive_run_logs_candidate_counts(db, task, archivist_config,
+                                              with_files, caplog):
+    candidates = [('bar', 'bar-1.0.whl'), ('foo', 'foo-1.0.whl'),
+                  ('foo', 'foo-2.0.whl')]
+    with mock.patch.object(task.db, 'get_archive_candidates',
+                           return_value=candidates):
+        task.do_archive_run()
+    assert logged(caplog, 'found 3 files in 2 packages for archiving')
+    assert logged(caplog, 'found 0 files in 0 packages for unarchiving')
+
+
 def test_first_run_delayed(task):
     # Restarting the master shouldn't immediately run the expensive archive
     # queries

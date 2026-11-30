@@ -173,6 +173,10 @@ class TheArchivist(tasks.PauseableTask):
                      verb, min_free):
         # candidates is a list of (package, filename) tuples, ordered by
         # package (see get_archive_candidates/get_unarchive_candidates)
+        self.logger.info(
+            'found %d files in %d packages for %s',
+            len(candidates), len({package for package, _ in candidates}),
+            verb)
         for package, group in groupby(candidates, key=itemgetter(0)):
             if self.quitting:
                 self.logger.warning('stopped %s during shutdown', verb)
