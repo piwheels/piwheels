@@ -41,7 +41,7 @@ from bs4 import BeautifulSoup
 
 from piwheels import const, protocols, transport
 from piwheels.states import MasterStats
-from piwheels.master.the_scribe import TheScribe, AtomicReplaceFile
+from piwheels.master.the_scribe import TheScribe, AtomicReplaceFile, python_label
 
 
 UTC = timezone.utc
@@ -1542,3 +1542,9 @@ def test_delete_package_null(db_queue, task, scribe_queue, master_config):
     db_queue.check()
     assert index.exists()
     assert project.exists()
+
+
+def test_python_label():
+    assert python_label('cp311', 11) == 'Python 3.11'
+    # No Python 3 minor version (e.g. Python 2): show the ABI itself
+    assert python_label('cp27mu', None) == 'cp27mu'
