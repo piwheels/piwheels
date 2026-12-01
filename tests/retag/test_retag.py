@@ -89,6 +89,7 @@ def db():
         db = db_cls.return_value
         db.get_mistagged_files.return_value = []
         db.test_file_exists.return_value = False
+        db.test_file_live.return_value = False
         db.get_file_dependencies.return_value = {}
         yield db
 
@@ -278,11 +279,51 @@ def test_retag_target_exists(db, do_import, do_rebuild, output_path):
     old = 'foo-0.1-cp311-cp311-manylinux_2_36_armv7l.whl'
     put_file(output_path, 'foo', old)
     db.get_mistagged_files.return_value = [make_row(old)]
+    # The target exists but was deleted (e.g. the version was removed on
+    # purpose); leave the original alone
     db.test_file_exists.side_effect = (
         lambda fn: fn == 'foo-0.1-cp311-cp311-linux_armv7l.whl')
     assert main(['--retag', '--yes', '-o', str(output_path)]) == 0
     assert not do_import.called
     assert not db.mark_file_deleted.called
+    assert not do_rebuild.called
+
+
+def test_retag_duplicate(db, do_import, do_rebuild, output_path, caplog):
+    # An abi3 wheel built by two slaves with different manylinux tags; the
+    # first has already been retagged, so the second is a duplicate
+    old = 'foo-0.1-cp36-abi3-manylinux_2_24_armv7l.whl'
+    put_file(output_path, 'foo', old)
+    db.get_mistagged_files.return_value = [make_row(old)]
+    db.test_file_exists.return_value = True
+    db.test_file_live.side_effect = (
+        lambda fn: fn == 'foo-0.1-cp36-abi3-linux_armv7l.whl')
+    assert main(['--retag', '--yes', '-o', str(output_path)]) == 0
+    assert not do_import.called
+    db.mark_file_deleted.assert_called_once_with(old)
+    assert do_rebuild.call_count == 1
+    assert 'Marking {} deleted; foo-0.1-cp36-abi3-linux_armv7l.whl already ' \
+        'exists'.format(old) in caplog.text
+    assert 'Retagged 0 files; 1 duplicates marked deleted; 0 skipped or ' \
+        'failed' in caplog.text
+
+
+def test_retag_duplicate_and_retag(db, do_import, do_rebuild, output_path):
+    # Two builds of the same version: one is retagged, the other's target
+    # already exists
+    dup = 'foo-0.1-cp36-abi3-manylinux_2_24_armv7l.whl'
+    new = 'foo-0.2-cp311-cp311-manylinux_2_36_armv7l.whl'
+    put_file(output_path, 'foo', dup)
+    put_file(output_path, 'foo', new)
+    db.get_mistagged_files.return_value = [
+        make_row(dup, build_id=1), make_row(new, version='0.2', build_id=2)]
+    db.test_file_live.side_effect = (
+        lambda fn: fn == 'foo-0.1-cp36-abi3-linux_armv7l.whl')
+    assert main(['--retag', '--yes', '-o', str(output_path)]) == 0
+    assert do_import.call_count == 1
+    assert db.mark_file_deleted.call_args_list == [
+        mock.call(dup), mock.call(new)]
+    assert do_rebuild.call_count == 1
 
 
 def test_retag_corrupt(db, do_import, do_rebuild, output_path):

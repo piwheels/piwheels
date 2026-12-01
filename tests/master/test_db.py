@@ -617,6 +617,13 @@ def test_test_file_exists(db_intf, db, with_files):
     assert db_intf.test_file_exists(with_files[0].filename)
 
 
+def test_test_file_live(db_intf, db, with_files):
+    assert db_intf.test_file_live(with_files[0].filename)
+    assert not db_intf.test_file_live('foo-0.1-py3-none-any.whl')
+    db_intf.mark_file_deleted(with_files[0].filename)
+    assert not db_intf.test_file_live(with_files[0].filename)
+
+
 def test_get_file_dependencies(db_intf, with_files):
     assert db_intf.get_file_dependencies(with_files[0].filename) == {
         'apt': ['libc6'], 'pip': ['bar']}

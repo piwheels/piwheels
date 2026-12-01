@@ -761,6 +761,19 @@ class Database:
                 where(self._files.c.filename == filename)
             ))
 
+    def test_file_live(self, filename):
+        """
+        Returns :data:`True` if a files row exists for *filename* and it
+        hasn't been marked deleted.
+        """
+        with self._conn.begin():
+            return bool(self._conn.scalar(
+                select([func.count()]).
+                select_from(self._files).
+                where(self._files.c.filename == filename).
+                where(self._files.c.deleted_at.is_(None))
+            ))
+
     def get_file_dependencies(self, filename):
         """
         Returns a mapping of tool to sorted list of dependencies for

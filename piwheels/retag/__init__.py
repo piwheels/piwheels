@@ -239,12 +239,16 @@ def rebuild_pages(config, package):
 def retag_build(config, db, problems, tmpdir):
     """
     Retag the files in *problems* (all belonging to a single build) and
-    import them as a new build, then mark the originals deleted. Returns the
-    number of files retagged.
+    import them as a new build, then mark the originals deleted. If a live
+    file already has a retagged name, the original is a duplicate (e.g. an
+    abi3 wheel built by two build slaves with different manylinux tags) and
+    is just marked deleted. Returns a tuple of the number of files retagged
+    and the number of duplicates marked deleted.
     """
     first = problems[0]
     wheels = []
     originals = []
+    duplicates = 0
     for problem in problems:
         src = source_path(config, problem)
         if src is None:
@@ -257,6 +261,12 @@ def retag_build(config, db, problems, tmpdir):
             new_path = retag_wheel(path)
         except BadWheel as exc:
             logging.error('Skipping %s; %s', problem.filename, exc)
+            continue
+        if db.test_file_live(new_path.name):
+            logging.warning('Marking %s deleted; %s already exists',
+                            problem.filename, new_path.name)
+            db.mark_file_deleted(problem.filename)
+            duplicates += 1
             continue
         if (db.test_file_exists(new_path.name) or
                 db.test_file_exists(armv6_name(new_path.name))):
@@ -273,7 +283,7 @@ def retag_build(config, db, problems, tmpdir):
         wheels.append(wheel)
         originals.append(problem.filename)
     if not wheels:
-        return 0
+        return 0, duplicates
     state = BuildState(
         slave_id=0,  # ignored
         package=first.package,
@@ -293,7 +303,7 @@ def retag_build(config, db, problems, tmpdir):
         db.mark_file_deleted(filename)
     logging.info('Retagged %s files for %s %s', format(len(wheels), ','),
                  first.package, first.version)
-    return len(wheels)
+    return len(wheels), duplicates
 
 
 def do_retag(config, db, problems):
@@ -302,7 +312,7 @@ def do_retag(config, db, problems):
     importing each build's retagged files as a new build. Failures are
     logged, and processing moves on to the next build.
     """
-    retagged = failed = builds = 0
+    retagged = duplicates = failed = builds = 0
     for package, pkg_problems in groupby(problems, key=lambda p: p.package):
         changed = False
         for build_id, build_problems in groupby(
@@ -313,23 +323,27 @@ def do_retag(config, db, problems):
             build_problems = list(build_problems)
             with tempfile.TemporaryDirectory() as tmpdir:
                 try:
-                    count = retag_build(config, db, build_problems, tmpdir)
+                    count, dups = retag_build(
+                        config, db, build_problems, tmpdir)
                 except RuntimeError as exc:
                     logging.error('Failed to import retagged build %d of '
                                   '%s: %s', build_id, package, exc)
                     failed += len(build_problems)
                     continue
             retagged += count
-            failed += len(build_problems) - count
-            changed = changed or count > 0
+            duplicates += dups
+            failed += len(build_problems) - count - dups
+            changed = changed or count > 0 or dups > 0
         if changed:
             # The import rewrote the pages before the originals were marked
             # deleted; rewrite them again so they're no longer listed
             rebuild_pages(config, package)
         if config.limit is not None and builds >= config.limit:
             break
-    logging.warning('Retagged %s files; %s skipped or failed',
-                    format(retagged, ','), format(failed, ','))
+    logging.warning(
+        'Retagged %s files; %s duplicates marked deleted; %s skipped or '
+        'failed', format(retagged, ','), format(duplicates, ','),
+        format(failed, ','))
 
 
 def do_remove(config, db, problems):

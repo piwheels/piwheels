@@ -150,6 +150,16 @@ Then process the rest, perhaps in batches::
     $ piw-audit-packages --delete-extras
 
 Each retagged build is recorded as a new build of its version, with build
-output listing the original and new filenames. Retagging a file is skipped
-(with a warning) if its file can't be found, or if a file with the retagged
-name already exists.
+output listing the original and new filenames.
+
+If a live file already has the retagged name, the original is a duplicate and
+is marked deleted (with a warning) instead. This happens with abi3 wheels,
+which have the same filename whichever Python version they were built for: two
+build slaves with different glibc versions may have tagged the same wheel
+differently (for example ``manylinux2014_armv7l`` and
+``manylinux_2_24_armv7l``), or another build may have produced a correctly
+tagged copy.
+
+Retagging a file is skipped (with a warning) if its file can't be found, if it
+can't be read, or if the retagged name belongs to a file that has been marked
+deleted (which suggests that version was removed on purpose).

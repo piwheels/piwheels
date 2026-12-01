@@ -132,7 +132,8 @@ def configure_logging(log_level, log_filename=None, console_name=False):
     logging.getLogger().addHandler(_CONSOLE)
     if log_filename is not None:
         log_file = logging.FileHandler(log_filename)
-        log_file.setFormatter(WidthFormatter(
+        # Log files aren't truncated like the console; they're for analysis
+        log_file.setFormatter(logging.Formatter(
             '%(asctime)s %(name)s %(levelname)s: %(message)s'))
         log_file.setLevel(min(logging.INFO, log_level))
         logging.getLogger().addHandler(log_file)
