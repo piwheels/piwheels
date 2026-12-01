@@ -120,6 +120,12 @@ piwheels.remove
 .. automodule:: piwheels.remove
 
 
+piwheels.retag
+==============
+
+.. automodule:: piwheels.retag
+
+
 piwheels.transport
 ==================
 

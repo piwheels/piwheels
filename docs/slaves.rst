@@ -106,6 +106,51 @@ The machine itself stays up, so you can log in to find out what's using the
 space.
 
 
+.. _slave-wheel-validation:
+
+Wheel validation
+================
+
+After a successful build, the slave checks each wheel's filename tags. pip
+silently ignores a listed file whose tags don't fit, so the site would show a
+wheel that nobody can install. A version tag that doesn't match is also
+rejected: pip would treat the wheel as a release of a different (usually
+nonexistent) version.
+
+Wheels tagged manylinux armv7l (for example ``manylinux_2_36_armv7l``) are
+retagged as ``linux_armv7l`` first. Some build backends, notably poetry-core
+with a build script, pick the most specific tag the build machine supports
+without running auditwheel, so these are really ordinary ``linux_armv7l``
+wheels. Retagging renames the file and rewrites the ``Tag:`` lines in its
+:file:`WHEEL` file (and that file's entry in :file:`RECORD`), and means the
+master generates the usual ``linux_armv6l`` equivalent. The build output notes
+each retag.
+
+The build then fails, with the reason appended to its output, if any wheel:
+
+* has a malformed python, ABI or platform tag, i.e. anything other than
+  letters, digits and underscores, with dots between compressed tags. This
+  usually comes from a bad ``python_tag`` in :file:`setup.cfg`, like
+  ``py3  #universal=1`` or ``py35, py36``
+
+* has an ABI tag other than ``none``, ``abi3`` or a CPython ABI (such as
+  ``cp311`` or ``cp37m``). For example, a python tag of ``py3-py3`` gives
+  ``reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl``, whose ABI tag is
+  ``py3``. This is checked after retagging, so such wheels are rejected
+  rather than retagged
+
+* has a package tag that doesn't match the package being built (once both
+  are canonicalized; for example ``opengles-0.0.1-py3-none-any.whl`` built
+  for ``opengl``)
+
+* has a version tag that doesn't match the version being built (compared as
+  :pep:`440` versions; non-PEP 440 versions aren't checked)
+
+* has a platform tag other than ``any``, ``linux_armv7l`` or ``linux_armv6l``
+
+For wheels built before these checks existed, see :doc:`retag`.
+
+
 Deployment
 ==========
 

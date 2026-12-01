@@ -56,6 +56,18 @@ LOG_QUEUE = 'ipc:///tmp/piw-logger'
 # readings every 10 seconds, so trends such as the build queue show up
 MASTER_STATS_HISTORY = 6 * 60 * 6
 
+# A valid python, ABI or platform tag in a wheel filename (or a compressed set
+# of them, separated by dots); pip rejects filenames with anything else in
+# these parts. This is used both in Python and in PostgreSQL regexes, so it
+# must stick to syntax both understand
+VALID_TAG_REGEX = r'^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$'
+
+# The ABI tags pip on a Raspberry Pi (which runs CPython) will accept: none,
+# abi3, or a CPython ABI such as cp311, cp37m or cp313t. Wheels with anything
+# else (e.g. "py3" from a mangled python tag) are ignored. Like
+# VALID_TAG_REGEX, this is used in both Python and PostgreSQL
+VALID_ABI_REGEX = r'^(none|abi3|cp[0-9]+[dmtu]*)$'
+
 # NOTE: The following queues are *not* configurable and should always be an
 # inproc queue
 INT_STATUS_QUEUE = 'inproc://status'

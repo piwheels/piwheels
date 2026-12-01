@@ -966,6 +966,29 @@ def test_validate_wheel_wrong_platform(tmpdir, platform):
         builder.validate_wheel(wheel, 'foo', '0.1')
 
 
+@pytest.mark.parametrize('filename', [
+    # The python tag "py3-py3" was split into a python and ABI tag
+    'reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl',
+    'foo-0.1-py3-py3-linux_armv7l.whl',
+    'foo-0.1-py3-linux-any.whl',
+    'foo-0.1-cp311-cpython-linux_armv7l.whl',
+    'foo-0.1-pp39-pypy39_pp73-linux_armv7l.whl',
+])
+def test_validate_wheel_bad_abi(tmpdir, filename):
+    name, version = filename.split('-')[:2]
+    wheel = make_wheel_obj(tmpdir, filename, name=name, version=version)
+    with pytest.raises(builder.BadWheel, match='ABI tag'):
+        builder.validate_wheel(wheel, name, version)
+
+
+@pytest.mark.parametrize('abi', ['none', 'abi3', 'cp37m', 'cp311', 'cp313',
+                                 'cp313t', 'cp38d', 'cp27mu'])
+def test_validate_wheel_good_abi(tmpdir, abi):
+    wheel = make_wheel_obj(
+        tmpdir, 'foo-0.1-cp311-{}-linux_armv7l.whl'.format(abi))
+    builder.validate_wheel(wheel, 'foo', '0.1')
+
+
 def run_builder(tmpdir, filename, data, package='foo', version='0.1'):
     with mock.patch('tempfile.TemporaryDirectory') as tmpdir_mock, \
             mock.patch('piwheels.slave.builder.proc.call') as call_mock, \
@@ -1008,6 +1031,18 @@ def test_builder_rejects_wrong_package(tmpdir):
     assert not b.status
     assert not b.wheels
     assert re.search(r"package tag 'opengles' which does not match", b.output)
+
+
+def test_builder_rejects_bad_abi_after_retag(tmpdir):
+    # The manylinux tag is retagged, but the ABI is still bad
+    b = run_builder(
+        tmpdir, 'reliq-0.0.43-py3-py3-manylinux2014_armv7l.whl',
+        make_wheel(name='reliq', version='0.0.43',
+                   tags=['py3-py3-manylinux2014_armv7l']),
+        package='reliq', version='0.0.43')
+    assert not b.status
+    assert not b.wheels
+    assert re.search(r"ABI tag 'py3'", b.output)
 
 
 def test_builder_rejects_wrong_platform(tmpdir):

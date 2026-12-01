@@ -43,7 +43,7 @@ from itertools import chain, groupby
 from operator import attrgetter
 from collections import namedtuple
 
-from sqlalchemy import MetaData, Table, select, create_engine
+from sqlalchemy import MetaData, Table, select, create_engine, func, or_
 from sqlalchemy.exc import SAWarning
 
 from .. import __version__, const, protocols
@@ -737,6 +737,112 @@ class Database:
         with self._conn.begin():
             self._conn.execute(
                 "VALUES (mark_package_files_deleted(%s))", (package,))
+
+    # NOTE: The following four methods are not exposed on TheOracle; they're
+    # only used by the piw-retag script over its own database connection
+    def mark_file_deleted(self, filename):
+        """
+        Marks the specified file as deleted (sets its ``deleted_at`` column)
+        without removing the underlying files row.
+        """
+        with self._conn.begin():
+            self._conn.execute(
+                "VALUES (mark_file_deleted(%s))", (filename,))
+
+    def test_file_exists(self, filename):
+        """
+        Returns :data:`True` if a files row exists for *filename* (whether or
+        not it's been marked deleted).
+        """
+        with self._conn.begin():
+            return bool(self._conn.scalar(
+                select([func.count()]).
+                select_from(self._files).
+                where(self._files.c.filename == filename)
+            ))
+
+    def test_file_live(self, filename):
+        """
+        Returns :data:`True` if a files row exists for *filename* and it
+        hasn't been marked deleted.
+        """
+        with self._conn.begin():
+            return bool(self._conn.scalar(
+                select([func.count()]).
+                select_from(self._files).
+                where(self._files.c.filename == filename).
+                where(self._files.c.deleted_at.is_(None))
+            ))
+
+    def get_file_dependencies(self, filename):
+        """
+        Returns a mapping of tool to sorted list of dependencies for
+        *filename*.
+        """
+        result = {}
+        with self._conn.begin():
+            for row in self._conn.execute(
+                select([
+                    self._dependencies.c.tool,
+                    self._dependencies.c.dependency,
+                ]).
+                where(self._dependencies.c.filename == filename).
+                order_by(self._dependencies.c.tool,
+                         self._dependencies.c.dependency)
+            ):
+                result.setdefault(row.tool, []).append(row.dependency)
+        return result
+
+    def get_mistagged_files(self, package=None):
+        """
+        Returns a list of rows for live (not deleted) files whose tags might
+        make pip ignore or misread them: a malformed python tag, an ABI tag
+        other than ``none``, ``abi3`` or a CPython ABI, a platform tag other
+        than ``any``, ``linux_armv7l`` or ``linux_armv6l``, a package tag
+        that doesn't canonicalize to the build's package, or a version tag
+        that doesn't exactly match the build's version. The latter is a cheap
+        pre-filter; callers must compare versions properly (see
+        :func:`piwheels.slave.builder.tag_problem`). If *package* is given,
+        only that package's files are returned.
+        """
+        files = self._files
+        builds = self._builds
+        query = (
+            select([
+                builds.c.build_id,
+                builds.c.package,
+                builds.c.version,
+                builds.c.abi_tag.label('build_abi_tag'),
+                builds.c.duration,
+                files.c.filename,
+                files.c.package_tag,
+                files.c.package_version_tag,
+                files.c.py_version_tag,
+                files.c.abi_tag,
+                files.c.platform_tag,
+                files.c.location,
+            ]).
+            select_from(files.join(builds,
+                                   files.c.build_id == builds.c.build_id)).
+            where(files.c.deleted_at.is_(None)).
+            where(or_(
+                files.c.platform_tag.notin_(
+                    ['any', 'linux_armv7l', 'linux_armv6l']),
+                files.c.py_version_tag.op('!~')(const.VALID_TAG_REGEX),
+                files.c.abi_tag.op('!~')(const.VALID_ABI_REGEX),
+                func.lower(func.regexp_replace(
+                    files.c.package_tag, '[-_.]+', '-', 'g'
+                )) != builds.c.package,
+                func.replace(files.c.package_version_tag, '_', '-') !=
+                func.replace(builds.c.version, '_', '-'),
+            )).
+            order_by(builds.c.package, builds.c.version, builds.c.build_id,
+                     files.c.filename)
+        )
+        if package is not None:
+            query = query.where(builds.c.package == package)
+        with self._conn.begin():
+            return list(self._conn.execute(query))
 
     # NOTE: The following three methods are not exposed on TheOracle; the
     # archive queries scan the entire files/downloads tables so, like

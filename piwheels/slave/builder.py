@@ -54,7 +54,7 @@ import apt
 from packaging.requirements import Requirement, InvalidRequirement
 from packaging.version import Version, InvalidVersion
 
-from .. import proc
+from .. import proc, const
 from ..format import canonicalize_name
 
 
@@ -75,7 +75,11 @@ _MANYLINUX_ARMV7L = re.compile(r'^manylinux(?:1|2010|2014|_\d+_\d+)_armv7l$')
 # dots); pip rejects wheel filenames with anything else in these parts. Bad
 # tags usually come from a malformed python_tag in setup.cfg, e.g.
 # "py3  #universal=1" or "py35, py36"
-_VALID_TAG = re.compile(r'^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$')
+_VALID_TAG = re.compile(const.VALID_TAG_REGEX)
+
+# The ABI tags pip on a Raspberry Pi will accept (none, abi3, or a CPython
+# ABI); see const.VALID_ABI_REGEX
+_VALID_ABI = re.compile(const.VALID_ABI_REGEX)
 
 
 class BadWheel(Exception):
@@ -123,6 +127,16 @@ def _update_record(data, name, contents):
     return out.getvalue().encode('utf-8')
 
 
+def is_retaggable_platform(platform_tag):
+    """
+    Returns :data:`True` if *platform_tag* (which may be a compressed tag set
+    like ``manylinux_2_17_armv7l.manylinux2014_armv7l``) consists solely of
+    manylinux armv7l tags, which :func:`retag_wheel` will rewrite as
+    ``linux_armv7l``.
+    """
+    return all(_MANYLINUX_ARMV7L.match(p) for p in platform_tag.split('.'))
+
+
 def retag_wheel(path):
     """
     If the wheel at *path* is tagged with manylinux armv7l platform tag(s),
@@ -136,9 +150,7 @@ def retag_wheel(path):
     the master generates the usual armv6l copy.
     """
     parts = path.stem.split('-')
-    if len(parts) not in (5, 6):
-        return path
-    if not all(_MANYLINUX_ARMV7L.match(p) for p in parts[-1].split('.')):
+    if len(parts) not in (5, 6) or not is_retaggable_platform(parts[-1]):
         return path
     parts[-1] = 'linux_armv7l'
     new_path = path.with_name('-'.join(parts) + path.suffix)
@@ -187,36 +199,55 @@ def _versions_match(tag, version):
         return True
 
 
+def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
+                platform_tag, package, version):
+    """
+    Return a message describing why the wheel *filename* (with the given
+    tags) can't be used to install *version* of *package* from piwheels, or
+    :data:`None` if it can. pip ignores a wheel whose filename has a malformed
+    python, ABI or platform tag, a package tag that doesn't match the package,
+    or an ABI or platform tag that pip on a Raspberry Pi won't accept. A
+    wheel whose version tag doesn't match *version* isn't ignored, but pip
+    treats it as a release of the version in its filename instead, which is
+    usually one that doesn't exist (e.g. a version stamped at build time).
+    """
+    for name, tag in (('python', py_tag), ('ABI', abi_tag),
+                      ('platform', platform_tag)):
+        if not _VALID_TAG.match(tag):
+            return 'Wheel %s has malformed %s tag %r; pip would ignore it' % (
+                filename, name, tag)
+    if not _VALID_ABI.match(abi_tag):
+        return (
+            'Wheel %s has ABI tag %r; expected none, abi3 or a CPython ABI '
+            '(e.g. cp311); pip would ignore it' % (filename, abi_tag))
+    if canonicalize_name(package_tag) != canonicalize_name(package):
+        return (
+            'Wheel %s has package tag %r which does not match package %r; '
+            'pip would ignore it' % (filename, package_tag, package))
+    if not _versions_match(version_tag, version):
+        return (
+            'Wheel %s has version tag %r which does not match version %r; '
+            'pip would treat it as version %s' % (
+                filename, version_tag, version, version_tag))
+    if platform_tag not in VALID_PLATFORMS:
+        return (
+            'Wheel %s has platform tag %r; expected one of %s' % (
+                filename, platform_tag, ', '.join(sorted(VALID_PLATFORMS))))
+    return None
+
+
 def validate_wheel(wheel, package, version):
     """
-    Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) would be
-    ignored by pip when installing *version* of *package* from piwheels. This
-    happens if the wheel's filename has a malformed python, ABI or platform
-    tag, a non-matching package or version tag, or a platform tag that pip
-    on a Raspberry Pi won't accept.
+    Raise :exc:`BadWheel` if *wheel* (a :class:`Wheel` instance) can't be
+    used to install *version* of *package* from piwheels (see
+    :func:`tag_problem`).
     """
-    for name, tag in (('python', wheel.py_version_tag),
-                      ('ABI', wheel.abi_tag),
-                      ('platform', wheel.platform_tag)):
-        if not _VALID_TAG.match(tag):
-            raise BadWheel(
-                'Wheel %s has malformed %s tag %r; pip would ignore it' % (
-                    wheel.filename, name, tag))
-    if canonicalize_name(wheel.package_tag) != canonicalize_name(package):
-        raise BadWheel(
-            'Wheel %s has package tag %r which does not match package %r; '
-            'pip would ignore it' % (wheel.filename, wheel.package_tag,
-                                     package))
-    if not _versions_match(wheel.package_version_tag, version):
-        raise BadWheel(
-            'Wheel %s has version tag %r which does not match version %r; '
-            'pip would ignore it' % (wheel.filename, wheel.package_version_tag,
-                                     version))
-    if wheel.platform_tag not in VALID_PLATFORMS:
-        raise BadWheel(
-            'Wheel %s has platform tag %r; expected one of %s' % (
-                wheel.filename, wheel.platform_tag,
-                ', '.join(sorted(VALID_PLATFORMS))))
+    problem = tag_problem(
+        wheel.filename, wheel.package_tag, wheel.package_version_tag,
+        wheel.py_version_tag, wheel.abi_tag, wheel.platform_tag, package,
+        version)
+    if problem is not None:
+        raise BadWheel(problem)
 
 
 class Wheel:

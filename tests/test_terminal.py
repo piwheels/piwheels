@@ -41,6 +41,7 @@ from piwheels.terminal import (
     error_handler,
     yes_no_prompt,
     ErrorHandler,
+    WidthFormatter,
 )
 
 
@@ -77,6 +78,9 @@ def test_configure_parser_with_logging(tmpdir):
         assert isinstance(m.return_value.handlers[1], logging.FileHandler)
         assert m.return_value.handlers[1].baseFilename == str(tmpdir.join('/foo.log'))
         assert m.return_value.handlers[1].level == logging.INFO
+        # Log files aren't truncated
+        assert not isinstance(m.return_value.handlers[1].formatter,
+                              WidthFormatter)
         assert m.return_value.level == logging.INFO
 
 
