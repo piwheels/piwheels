@@ -200,9 +200,10 @@ def report(problems):
         print('\t'.join((p.action, p.package, p.version, p.filename,
                          p.reason)))
     counts = Counter(p.action for p in problems)
-    logging.warning('%d file(s) to retag in %d build(s)', counts[RETAG],
-                    len({p.build_id for p in problems if p.action == RETAG}))
-    logging.warning('%d file(s) to remove', counts[REMOVE])
+    logging.warning(
+        '%s files to retag in %s builds', format(counts[RETAG], ','),
+        format(len({p.build_id for p in problems if p.action == RETAG}), ','))
+    logging.warning('%s files to remove', format(counts[REMOVE], ','))
 
 
 def source_path(config, problem):
@@ -290,7 +291,7 @@ def retag_build(config, db, problems, tmpdir):
     do_import(config, wheels, state)
     for filename in originals:
         db.mark_file_deleted(filename)
-    logging.info('Retagged %d file(s) for %s %s', len(wheels),
+    logging.info('Retagged %s files for %s %s', format(len(wheels), ','),
                  first.package, first.version)
     return len(wheels)
 
@@ -327,8 +328,8 @@ def do_retag(config, db, problems):
             rebuild_pages(config, package)
         if config.limit is not None and builds >= config.limit:
             break
-    logging.warning('Retagged %d file(s); %d skipped or failed',
-                    retagged, failed)
+    logging.warning('Retagged %s files; %s skipped or failed',
+                    format(retagged, ','), format(failed, ','))
 
 
 def do_remove(config, db, problems):
@@ -343,4 +344,4 @@ def do_remove(config, db, problems):
             logging.info('Marking %s deleted', problem.filename)
             db.mark_file_deleted(problem.filename)
         rebuild_pages(config, package)
-    logging.warning('Marked %d file(s) deleted', len(problems))
+    logging.warning('Marked %s files deleted', format(len(problems), ','))
