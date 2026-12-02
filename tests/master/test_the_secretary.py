@@ -28,6 +28,7 @@
 
 
 from unittest import mock
+from time import sleep
 from threading import Event
 from datetime import datetime, timedelta, timezone
 
@@ -260,6 +261,76 @@ def test_persistence(zmq_context, master_config, scribe_queue, db_queue):
         scribe_queue.send('DONE')
         task.poll(0)
         scribe_queue.check()
+    finally:
+        db_queue.expect('SAVERWP', [])
+        db_queue.send('OK', None)
+        task.close()
+        db_queue.check()
+
+
+def test_input_served_while_draining(zmq_context, master_config, scribe_queue,
+                                     db_queue):
+    # A rebuild of every page expires the whole buffer at once; requests that
+    # arrive while it drains (such as SlaveDriver's "LOG") mustn't wait until
+    # it's empty
+    task = TheSecretary(master_config)
+    web_queue = zmq_context.socket(
+        transport.REQ, protocol=reversed(protocols.the_scribe))
+    web_queue.connect(master_config.web_queue)
+    try:
+        db_queue.expect('LOADRWP')
+        db_queue.send('OK', [
+            RewritePendingRow('foo', datetime(2018, 1, 1, 12, 30, 0, tzinfo=UTC), 'PROJECT'),
+            RewritePendingRow('bar', datetime(2018, 1, 1, 12, 30, 5, tzinfo=UTC), 'BOTH'),
+        ])
+        task.once()
+        db_queue.check()
+
+        web_queue.send_msg('LOG', (1, 'foo bar baz'))
+        sleep(0.1)  # let the request reach the secretary
+        scribe_queue.expect('PROJECT', 'foo')
+        scribe_queue.send('DONE')
+        scribe_queue.expect('LOG', (1, 'foo bar baz'))
+        scribe_queue.send('DONE')
+        scribe_queue.expect('BOTH', 'bar')
+        scribe_queue.send('DONE')
+        task.poll(0)
+        scribe_queue.check()
+        assert web_queue.recv_msg() == ('DONE', None)
+    finally:
+        web_queue.close()
+        db_queue.expect('SAVERWP', [])
+        db_queue.send('OK', None)
+        task.close()
+        db_queue.check()
+
+
+def test_drain_time_limit(zmq_context, master_config, scribe_queue, db_queue):
+    task = TheSecretary(master_config)
+    try:
+        db_queue.expect('LOADRWP')
+        db_queue.send('OK', [
+            RewritePendingRow('foo', datetime(2018, 1, 1, 12, 30, 0, tzinfo=UTC), 'PROJECT'),
+            RewritePendingRow('bar', datetime(2018, 1, 1, 12, 30, 5, tzinfo=UTC), 'BOTH'),
+        ])
+        task.once()
+        db_queue.check()
+
+        with mock.patch('piwheels.master.the_secretary.monotonic') as monotonic:
+            # The first write takes longer than batch_time, so the second
+            # waits for the next run
+            monotonic.side_effect = [0, task.batch_time + 1]
+            scribe_queue.expect('PROJECT', 'foo')
+            scribe_queue.send('DONE')
+            task.poll(0)
+            scribe_queue.check()
+
+            monotonic.side_effect = [100, 101]
+            task.force(task.handle_output)
+            scribe_queue.expect('BOTH', 'bar')
+            scribe_queue.send('DONE')
+            task.poll(0)
+            scribe_queue.check()
     finally:
         db_queue.expect('SAVERWP', [])
         db_queue.send('OK', None)

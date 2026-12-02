@@ -33,6 +33,7 @@ Defines the :class:`TheSecretary` task; see class for more details.
     :members:
 """
 
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from collections import deque, namedtuple
 
@@ -68,10 +69,14 @@ class TheSecretary(tasks.PausingTask):
             self.timeout = timedelta(seconds=3)
         else:
             self.timeout = timedelta(minutes=1)
-        web_queue = self.socket(
+        # The longest handle_output may spend forwarding buffered requests
+        # before returning to the task loop (so control messages, such as
+        # QUIT, are still handled during a rebuild of every page)
+        self.batch_time = 10
+        self.web_queue = self.socket(
             transport.REP, protocol=protocols.the_scribe)
-        web_queue.bind(config.web_queue)
-        self.register(web_queue, self.handle_input)
+        self.web_queue.bind(config.web_queue)
+        self.register(self.web_queue, self.handle_input)
         self.output = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.output.connect(const.SCRIBE_QUEUE)
@@ -159,9 +164,16 @@ class TheSecretary(tasks.PausingTask):
         This sub-task runs periodically to pluck things from the internal
         buffer that have reached the minute delay, and passes them downstream
         to :class:`TheScribe`. The process stops when we run out of things that
-        have expired.
+        have expired, or after :attr:`batch_time` seconds.
+
+        A rebuild of every page buffers every package at once, so they all
+        expire together and take hours to write. Between each one, requests
+        already waiting on the input queue are handled, so that clients such
+        as :class:`~.slave_driver.SlaveDriver` (which waits for its "LOG"
+        requests to be written) aren't blocked until the rebuild finishes.
         """
         now = datetime.now(tz=UTC)
+        deadline = monotonic() + self.batch_time
         while (
                 not self.paused and
                 self.buffer and
@@ -171,3 +183,7 @@ class TheSecretary(tasks.PausingTask):
             message = self.commands.pop(package)
             self.output.send_msg(message, package)
             self.output.recv_msg()
+            while self.web_queue.poll(0):
+                self.handle_input(self.web_queue)
+            if monotonic() >= deadline:
+                break
