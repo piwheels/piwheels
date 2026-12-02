@@ -678,6 +678,11 @@ class Builder(Thread):
         # see https://github.com/pyca/cryptography/issues/11370
         env['OPENSSL_STATIC'] = "1"
 
+        # rapidfuzz quietly falls back to a pure-Python wheel if its C++
+        # extension fails to compile; make the build fail instead, so the
+        # fallback wheel doesn't stop other ABIs being built
+        env['RAPIDFUZZ_BUILD_EXTENSION'] = "1"
+
         # Add Rust compiler to PATH if missing
         if '.cargo/bin' not in env['PATH']:
             env['PATH'] = f"{env['HOME']}/.cargo/bin:{env['PATH']}"
