@@ -140,7 +140,21 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
         to investigate, try building the package yourself on a Raspberry Pi 3
         or 4 with a Lite image by running <code>pip3 wheel package==version
         --no-deps --no-binary package</code>.</p>
-        <p>Please see the questions on 
+        <p>Please see the questions on finding out <a href="#build-failure">why a
+        package failed to build</a>, and on reporting <a href="#issues">package
+        issues</a> and <a href="#missing">missing packages</a>.</p>
+      </div>
+
+      <h5 id="piwheels-build">How can my package tell it's being built by
+        piwheels?</h5>
+      <div>
+        <p>piwheels sets the environment variable <code>PIWHEELS_BUILD=1</code>
+        during every build. If your package falls back to a pure-Python wheel
+        when its compiled extension fails to build, please check for this
+        variable and fail the build instead. A pure-Python wheel built on one
+        Python version is treated as covering all the others, so the fallback
+        stops piwheels building proper wheels for other Python versions.
+        For example, <a href="/project/rapidfuzz/">rapidfuzz</a> does this.</p>
       </div>
 
       <h5>Why are some versions of a package available on piwheels and other
@@ -474,7 +488,7 @@ pip3 install tensorflow-1.14.0-cp37-none-linux_armv7l.whl</pre>
         <p>Alternatively, simply install the packages as normal on a Pi 1/Zero.</p>
       </div>
 
-      <h5>How do I find out why a package failed to build?</h5>
+      <h5 id="build-failure">How do I find out why a package failed to build?</h5>
       <div>
         <p>Navigate to the <a href="packages.html">project page</a> for the package, and you should
         see which versions are available for each Python version. If a build failed, it will show a
