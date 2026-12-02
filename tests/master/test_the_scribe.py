@@ -656,6 +656,7 @@ def test_write_pkg_project_no_deps(db_queue, task, scribe_queue, master_config, 
             filename = li.find('a').text
             file_links[filename] = {
                 'href': li.find('a')['href'],
+                'metadata': li.find('a', class_='metadata')['href'],
                 'apt_deps': li.get('data-aptdependencies', ''),
                 'pip_deps': li.get('data-pipdependencies', ''),
             }
@@ -664,6 +665,7 @@ def test_write_pkg_project_no_deps(db_queue, task, scribe_queue, master_config, 
             assert filename in file_links
             file_link = file_links[filename]
             assert file_link['href'] == f"/simple/foo/{filename}#sha256={file_data['hash']}"
+            assert file_link['metadata'] == f"/simple/foo/{filename}.metadata"
             assert file_link['apt_deps'] == ''
             assert file_link['pip_deps'] == ''
     install_pre = proj_bs.find('pre', id='install-command')
@@ -714,22 +716,26 @@ def test_write_pkg_project_external_files(db_queue, task, scribe_queue, master_c
     releases_table = proj_bs.find('table', id='releases-table')
     assert releases_table is not None
     found_links = {}
+    found_metadata = {}
     for tr in releases_table.find_all('tr', class_='files-info'):
         ul = tr.find('ul', class_='files')
         for li in ul.find_all('li'):
             filename = li.find('a').text
             found_links[filename] = li.find('a')['href']
+            found_metadata[filename] = li.find('a', class_='metadata')['href']
 
     hash_1 = project_data['releases']['0.1']['files'][filename_1]['hash']
     file_link_1 = f"https://archive1.piwheels.org/foo/{filename_1}"
     file_link_1_with_hash = f"{file_link_1}#sha256={hash_1}"
     assert filename_1 in found_links
     assert found_links[filename_1] == file_link_1_with_hash
+    assert found_metadata[filename_1] == f"{file_link_1}.metadata"
     hash_2 = project_data['releases']['0.1']['files'][filename_2]['hash']
     file_link_2 = f"https://archive2.piwheels.org/foo/{filename_2}"
     file_link_2_with_hash = f"{file_link_2}#sha256={hash_2}"
     assert filename_2 in found_links
     assert found_links[filename_2] == file_link_2_with_hash
+    assert found_metadata[filename_2] == f"{file_link_2}.metadata"
 
     assert project_json_file.exists() and project_json_file.is_file()
     with open(str(project_json_file.absolute())) as f:
