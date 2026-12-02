@@ -109,6 +109,8 @@ pip3 install ${package}</pre>
                         <a href="${file_data.file_url}#sha256=${file_data.hash}">${filename}</a>
                         (${format_size(file_data.size)})
                       </span>
+                      <a class="metadata" href="${file_data.file_url}.metadata"
+                        title="Wheel metadata (METADATA file)">metadata</a>
                     </li>
                   </ul>
                 </td>

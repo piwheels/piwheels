@@ -459,6 +459,10 @@ footer #mythic {
   list-style-type: none;
   padding: 8px 0;
 }
+#releases + table ul li a.metadata {
+  margin-left: 1em;
+  font-size: 0.75rem;
+}
 #releases + table ul li span.install { 
   margin-left: 1em;
   font-size: 0.75rem;
