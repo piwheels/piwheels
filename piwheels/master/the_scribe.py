@@ -99,6 +99,9 @@ class TheScribe(tasks.PauseableTask):
         self.register(scribe_queue, self.handle_index)
         self.db = DbClient(config, self.logger)
         self.package_cache = None
+        # (abi_tag, debian, minor, skip) for each ABI, in Python version
+        # order; refreshed with the homepage
+        self.abi_info = []
         self.statistics = {}
         self.templates = PageTemplateLoader(
             search_path=[files(__package__).joinpath('templates')],
@@ -112,6 +115,7 @@ class TheScribe(tasks.PauseableTask):
         self.setup_output_path()
         self.logger.info('building package cache')
         self.package_cache = self.db.get_all_packages()
+        self.abi_info = self.db.get_build_abi_info()
         # Perform a one-time write of the root index if it doesn't exist; this
         # is primarily for limited setups which don't expect to see "new"
         # packages show up (the usual trigger for re-writing the root index)
@@ -244,6 +248,9 @@ class TheScribe(tasks.PauseableTask):
         """
         self.logger.info('writing homepage')
         dt = datetime.now(tz=UTC)
+        # The homepage is written every minute, so this keeps the ABI details
+        # up to date for project pages too
+        self.abi_info = self.db.get_build_abi_info()
         with AtomicReplaceFile(self.output_path / 'index.html',
                                encoding='utf-8') as index:
             index.file.write(self.templates['index'](
@@ -253,6 +260,11 @@ class TheScribe(tasks.PauseableTask):
                 title='Home',
                 description='Python package repository providing wheels for Raspberry Pi',
                 stats=statistics,
+                abis=[
+                    (debian, python_label(abi, minor), skip)
+                    for abi, debian, minor, skip in self.abi_info
+                    if debian
+                ],
                 posts=self.get_latest_blog_posts(10),
             ))
 
@@ -489,17 +501,12 @@ class TheScribe(tasks.PauseableTask):
                     continue
                 break
 
-        # Add some more useful context to the template; a hard-coded map of
-        # ABIs to Debian and Python versions (this should be incorporated into
-        # the database at some point), and a list of all ABIs involved in the
-        # package.
+        # Add some more useful context to the template; a map of ABIs to
+        # Debian and Python versions (from the build_abis table), and a list
+        # of all ABIs involved in the package, in Python version order.
         known_abis = {
-            'cp34m': ('Jessie',   'Python 3.4'),
-            'cp35m': ('Stretch',  'Python 3.5'),
-            'cp37m': ('Buster',   'Python 3.7'),
-            'cp39':  ('Bullseye', 'Python 3.9'),
-            'cp311': ('Bookworm', 'Python 3.11'),
-            'cp313': ('Trixie',   'Python 3.13'),
+            abi: (debian or 'Unknown', python_label(abi, minor))
+            for abi, debian, minor, skip in self.abi_info
         }
         abi_order = list(known_abis) + list(
             abi
@@ -812,6 +819,16 @@ def grouper(iterable, n, fillvalue=None):
     # grouper('ABCDEFG', 3, 'x') --> ABC DEF Gxx"
     args = [iter(iterable)] * n
     return zip_longest(*args, fillvalue=fillvalue)
+
+
+def python_label(abi, minor):
+    """
+    Return the Python version of *abi* with Python 3 minor version *minor*
+    (:data:`None` if not Python 3) for display, e.g. "Python 3.11".
+    """
+    if minor is None:
+        return abi
+    return 'Python 3.{}'.format(minor)
 
 
 def _make_file_url(package, filename, location):

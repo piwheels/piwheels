@@ -394,6 +394,7 @@ the_oracle = Protocol(recv={
     'VEREXISTS':   ExactSequence([str, str]),  # package, version
     'VERSDELETED': str,                        # package
     'GETABIS':     bool,                       # exclude_skipped
+    'ABIINFO':     NoData,
     'GETPYPI':     NoData,
     'SETPYPI':     int,                        # PyPI serial number
     'INITSTATS':   NoData,

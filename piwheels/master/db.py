@@ -538,6 +538,22 @@ class Database:
                 if rec.skip == '' or not exclude_skipped
             }
 
+    @rpc('ABIINFO')
+    def get_build_abi_info(self):
+        """
+        Return a list of ``(abi_tag, debian, minor, skip)`` for all ABIs, in
+        order of Python version, where *debian* is the name of the Debian
+        release providing it (or :data:`None`) and *minor* its Python 3 minor
+        version (or :data:`None`, e.g. for Python 2).
+        """
+        with self._conn.begin():
+            return [
+                (row.abi_tag, row.debian, row.minor, row.skip)
+                for row in self._conn.execute(
+                    "SELECT abi_tag, debian, minor, skip FROM build_abis "
+                    "ORDER BY minor NULLS LAST, abi_tag")
+            ]
+
     @rpc('GETPYPI')
     def get_pypi_serial(self):
         """
