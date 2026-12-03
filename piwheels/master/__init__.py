@@ -322,6 +322,12 @@ write access to the output directory.
                     # Continue draining the incoming status queue to prevent
                     # any tasks from blocking while trying to update status
                     self.int_status_queue.drain()
+                    # Some tasks only see the quit request once they finish
+                    # what they're doing (e.g. a long query), and some do
+                    # lengthy work as they close (e.g. TheSecretary saving
+                    # its buffer). Keep telling systemd we're still stopping
+                    # so it doesn't kill us part way through
+                    systemd.extend_timeout(10)
                 systemd.extend_timeout(10)
             self.logger.info('stopped all tasks')
             self.control_queue.close()
