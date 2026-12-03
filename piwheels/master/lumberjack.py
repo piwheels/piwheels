@@ -86,8 +86,15 @@ class Lumberjack(tasks.PauseableTask):
             if count:
                 self.logger.info('logged %d %s in the last minute',
                                  count, self.access_handlers[msg][2])
-        self.stats_queue.send_msg(
-            'LOGDOWNLOAD', self.counters.get('LOGDOWNLOAD', 0))
+        try:
+            # Don't block if BigBrother isn't there to receive this (as when
+            # it's stopped before us at shutdown); this only feeds the
+            # download count in its stats, so losing it doesn't matter
+            self.stats_queue.send_msg(
+                'LOGDOWNLOAD', self.counters.get('LOGDOWNLOAD', 0),
+                flags=transport.NOBLOCK)
+        except transport.Again:
+            pass
         self.counters = {msg: 0 for msg in self.access_handlers}
 
     def handle_log(self, queue):

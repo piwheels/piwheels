@@ -57,6 +57,13 @@ class TheSecretary(tasks.PausingTask):
     seconds, or writing the project page, then the index and project page
     immediately afterward. This class is used to buffer requests for up to a
     minute, allowing us to eliminate many of the duplicate requests.
+
+    The buffer is saved to the rewrites_pending table when the task stops, and
+    loaded from it when the task starts. So that a master which stops without
+    saving it (killed, or crashed) doesn't rewrite everything in the table
+    again, packages are removed from the table once their pages are written
+    (or they're dropped from the buffer). While the buffer is small, it's
+    also saved every few minutes, so recent requests survive such a stop too.
     """
     name = 'master.the_secretary'
 
@@ -73,6 +80,14 @@ class TheSecretary(tasks.PausingTask):
         # before returning to the task loop (so control messages, such as
         # QUIT, are still handled during a rebuild of every page)
         self.batch_time = 10
+        # Packages written (or dropped) since the last update of the
+        # rewrites_pending table, to be removed from it
+        self.done = set()
+        # The buffer is only saved periodically while it's at most this
+        # long; saving replaces the whole table, which is too costly for a
+        # rebuild of every page (that table is kept up to date by removing
+        # packages as they're written instead)
+        self.save_limit = 10000
         self.web_queue = self.socket(
             transport.REP, protocol=protocols.the_scribe)
         self.web_queue.bind(config.web_queue)
@@ -81,10 +96,11 @@ class TheSecretary(tasks.PausingTask):
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.output.connect(const.SCRIBE_QUEUE)
         self.every(timedelta(seconds=1), self.handle_output)
+        self.every(timedelta(minutes=5), self.save_buffer, run_now=False)
         self.db = DbClient(config, self.logger)
 
     def close(self):
-        # Store the internal buffer in the database ...
+        # Store the internal buffer in the database (however long it is) ...
         self.logger.info('storing queued jobs')
         self.db.save_rewrites_pending([
             (package, added_at, self.commands[package])
@@ -143,6 +159,7 @@ class TheSecretary(tasks.PausingTask):
                     except KeyError:
                         pass
                     else:
+                        self.done.add(package)
                         for index, entry in enumerate(self.buffer):
                             if entry.package == package:
                                 del self.buffer[index]
@@ -186,7 +203,32 @@ class TheSecretary(tasks.PausingTask):
             message = self.commands.pop(package)
             self.output.send_msg(message, package)
             self.output.recv_msg()
+            self.done.add(package)
             while self.web_queue.poll(0):
                 self.handle_input(self.web_queue)
             if monotonic() >= deadline:
                 break
+        self.flush_done()
+
+    def flush_done(self):
+        """
+        Remove the packages written (or dropped from the buffer) since the
+        last call from the rewrites_pending table.
+        """
+        if self.done:
+            self.db.delete_rewrites_pending(sorted(self.done))
+            self.done.clear()
+
+    def save_buffer(self):
+        """
+        Save the buffer to the rewrites_pending table, if it's no longer
+        than :attr:`save_limit`, so that requests made since the master
+        started survive it stopping without saving the buffer.
+        """
+        if len(self.buffer) <= self.save_limit:
+            self.db.save_rewrites_pending([
+                (package, added_at, self.commands[package])
+                for package, added_at in self.buffer
+            ])
+            # The table now matches the buffer exactly
+            self.done.clear()

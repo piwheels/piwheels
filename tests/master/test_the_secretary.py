@@ -133,7 +133,7 @@ def test_bad_request(task, web_queue):
     assert task.logger.error.call_args('invalid web_queue message: %s', 'FOO')
 
 
-def test_buffer(task, web_queue, scribe_queue):
+def test_buffer(task, web_queue, scribe_queue, db_queue):
     with mock.patch('piwheels.master.the_secretary.datetime') as dt1, \
             mock.patch('piwheels.tasks.datetime') as dt2:
         dt1.now.return_value = dt2.now.return_value = datetime(2018, 1, 1, 12, 30, 0, tzinfo=UTC)
@@ -147,8 +147,12 @@ def test_buffer(task, web_queue, scribe_queue):
         dt1.now.return_value = dt2.now.return_value = datetime(2018, 1, 1, 12, 35, 0, tzinfo=UTC)
         scribe_queue.expect('PROJECT', 'foo')
         scribe_queue.send('DONE')
+        # Once written, the package is removed from the saved buffer
+        db_queue.expect('DELRWP', ['foo'])
+        db_queue.send('OK', None)
         task.poll(0)
         scribe_queue.check()
+        db_queue.check()
 
 
 def test_delete_package(task, web_queue, scribe_queue):
@@ -212,7 +216,7 @@ def test_delete_files(task, web_queue, scribe_queue):
         scribe_queue.check()
 
 
-def test_both_now(task, web_queue, scribe_queue):
+def test_both_now(task, web_queue, scribe_queue, db_queue):
     # BOTHNOW is written straight away, superseding any buffered rewrite of
     # the package, and only acknowledged once TheScribe has written it
     with mock.patch('piwheels.master.the_secretary.datetime') as dt1, \
@@ -239,11 +243,16 @@ def test_both_now(task, web_queue, scribe_queue):
         task.force(task.handle_output)
         scribe_queue.expect('PROJECT', 'bar')
         scribe_queue.send('DONE')
+        # foo (dropped from the buffer by BOTHNOW) and bar (written) are
+        # removed from the saved buffer
+        db_queue.expect('DELRWP', ['bar', 'foo'])
+        db_queue.send('OK', None)
         task.poll(0)
         scribe_queue.check()
+        db_queue.check()
 
 
-def test_upgrade(task, web_queue, scribe_queue):
+def test_upgrade(task, web_queue, scribe_queue, db_queue):
     with mock.patch('piwheels.master.the_secretary.datetime') as dt1, \
             mock.patch('piwheels.tasks.datetime') as dt2:
         dt1.now.return_value = dt2.now.return_value = datetime(2018, 1, 1, 12, 30, 0, tzinfo=UTC)
@@ -271,8 +280,11 @@ def test_upgrade(task, web_queue, scribe_queue):
         scribe_queue.send('DONE')
         scribe_queue.expect('PROJECT', 'bar')
         scribe_queue.send('DONE')
+        db_queue.expect('DELRWP', ['bar', 'foo'])
+        db_queue.send('OK', None)
         task.poll(0)
         scribe_queue.check()
+        db_queue.check()
 
 
 def test_persistence(zmq_context, master_config, scribe_queue, db_queue):
@@ -290,8 +302,11 @@ def test_persistence(zmq_context, master_config, scribe_queue, db_queue):
         scribe_queue.send('DONE')
         scribe_queue.expect('BOTH', 'bar')
         scribe_queue.send('DONE')
+        db_queue.expect('DELRWP', ['bar', 'foo'])
+        db_queue.send('OK', None)
         task.poll(0)
         scribe_queue.check()
+        db_queue.check()
     finally:
         db_queue.expect('SAVERWP', [])
         db_queue.send('OK', None)
@@ -325,8 +340,11 @@ def test_input_served_while_draining(zmq_context, master_config, scribe_queue,
         scribe_queue.send('DONE')
         scribe_queue.expect('BOTH', 'bar')
         scribe_queue.send('DONE')
+        db_queue.expect('DELRWP', ['bar', 'foo'])
+        db_queue.send('OK', None)
         task.poll(0)
         scribe_queue.check()
+        db_queue.check()
         assert web_queue.recv_msg() == ('DONE', None)
     finally:
         web_queue.close()
@@ -353,17 +371,58 @@ def test_drain_time_limit(zmq_context, master_config, scribe_queue, db_queue):
             monotonic.side_effect = [0, task.batch_time + 1]
             scribe_queue.expect('PROJECT', 'foo')
             scribe_queue.send('DONE')
+            db_queue.expect('DELRWP', ['foo'])
+            db_queue.send('OK', None)
             task.poll(0)
             scribe_queue.check()
+            db_queue.check()
 
             monotonic.side_effect = [100, 101]
             task.force(task.handle_output)
             scribe_queue.expect('BOTH', 'bar')
             scribe_queue.send('DONE')
+            db_queue.expect('DELRWP', ['bar'])
+            db_queue.send('OK', None)
             task.poll(0)
             scribe_queue.check()
+            db_queue.check()
     finally:
         db_queue.expect('SAVERWP', [])
+        db_queue.send('OK', None)
+        task.close()
+        db_queue.check()
+
+
+def test_save_buffer(zmq_context, master_config, scribe_queue, db_queue):
+    # While the buffer is short, it's saved periodically (replacing the
+    # table), so recent requests survive a stop that doesn't save it
+    rows = [
+        RewritePendingRow('foo', datetime(2018, 1, 1, 12, 30, 0, tzinfo=UTC), 'PROJECT'),
+        RewritePendingRow('bar', datetime(2018, 1, 1, 12, 30, 5, tzinfo=UTC), 'BOTH'),
+    ]
+    saved = [list(row) for row in rows]
+    task = TheSecretary(master_config)
+    try:
+        db_queue.expect('LOADRWP')
+        db_queue.send('OK', rows)
+        task.once()
+        db_queue.check()
+
+        task.done.add('baz')
+        db_queue.expect('SAVERWP', saved)
+        db_queue.send('OK', None)
+        task.save_buffer()
+        db_queue.check()
+        # The table now matches the buffer, so there's nothing to remove
+        assert not task.done
+
+        # A buffer longer than save_limit (e.g. a rebuild of every page)
+        # isn't saved periodically
+        task.save_limit = 1
+        task.save_buffer()
+        db_queue.check()
+    finally:
+        db_queue.expect('SAVERWP', saved)
         db_queue.send('OK', None)
         task.close()
         db_queue.check()

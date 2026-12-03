@@ -99,7 +99,11 @@ class BigBrother(tasks.PausingTask):
         self.web_queue = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.web_queue.connect(config.web_queue)
-        self.every(timedelta(minutes=60), self.update_search_index)
+        # The search index query is slow, and the task can't handle anything
+        # else (including quitting) while it runs, so don't run it straight
+        # away on start up; the existing index is fine until the first run
+        self.every(timedelta(minutes=60), self.update_search_index,
+                   run_now=False)
         self.every(timedelta(seconds=60), self.update_homepage)
         self.every(timedelta(seconds=10), self.update_stats)
         if self.archive_dir is not None:

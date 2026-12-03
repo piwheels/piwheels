@@ -42,6 +42,7 @@ import stat
 import signal
 import socket
 import logging
+from time import monotonic
 from datetime import datetime, timezone
 
 from .. import (
@@ -92,6 +93,10 @@ class PiWheelsMaster:
         # monitor), or because the output file-system is running out of space
         self.manual_sleep = False
         self.low_disk = False
+        # The longest (in seconds) to keep systemd from killing the master
+        # while waiting for its tasks to stop; after this, a task which still
+        # hasn't stopped is presumed stuck
+        self.stop_timeout = 15 * 60
 
     @staticmethod
     def configure_parser():
@@ -313,6 +318,7 @@ write access to the output directory.
         finally:
             systemd.stopping()
             self.logger.info('stopping tasks')
+            stop_deadline = monotonic() + self.stop_timeout
             for task in reversed(self.tasks):
                 task.quit()
                 while True:
@@ -322,7 +328,16 @@ write access to the output directory.
                     # Continue draining the incoming status queue to prevent
                     # any tasks from blocking while trying to update status
                     self.int_status_queue.drain()
-                systemd.extend_timeout(10)
+                    # Some tasks only see the quit request once they finish
+                    # what they're doing (e.g. a long query), and some do
+                    # lengthy work as they close (e.g. TheSecretary saving
+                    # its buffer). Keep telling systemd we're still stopping
+                    # so it doesn't kill us part way through, but give up
+                    # after stop_timeout in case a task is stuck for good
+                    if monotonic() < stop_deadline:
+                        systemd.extend_timeout(10)
+                if monotonic() < stop_deadline:
+                    systemd.extend_timeout(10)
             self.logger.info('stopped all tasks')
             self.control_queue.close()
             self.int_status_queue.close()
