@@ -151,6 +151,14 @@ def test_log_summary(db_queue, log_queue, stats_queue, download_state,
     assert stats_queue.recv_msg() == ('LOGDOWNLOAD', 1)
 
 
+def test_log_counters_without_big_brother(task):
+    # BigBrother stops before Lumberjack when the master shuts down; sending
+    # the download count must not block (more sends than the high-water
+    # mark, with nothing receiving them)
+    for i in range(20):
+        task.log_counters()
+
+
 def test_log_survives_db_failure(db_queue, log_queue, stats_queue,
                                  download_state, task):
     # The database goes away: entries are dropped (logged once) rather than
