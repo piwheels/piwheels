@@ -106,11 +106,14 @@ class TheSecretary(tasks.PausingTask):
         Handle incoming write requests with buffering and de-dupe.
 
         Some incoming requests (currently "HOME", "SEARCH", "LOG", "DELPKG",
-        "DELVER", and "DELFILES") are passed directly through to
+        "DELVER", "DELFILES", and "BOTHNOW") are passed directly through to
         :class:`TheScribe` as these are either sufficiently rare ("HOME",
         "SEARCH") that no benefit is gained by buffering them or sufficiently
-        urgent ("DELPKG", "DELVER", "DELFILES", "LOG") that they must be acted
-        on immediately.
+        urgent ("DELPKG", "DELVER", "DELFILES", "BOTHNOW", "LOG") that they
+        must be acted on immediately. The reply to these is only sent once
+        :class:`TheScribe` has acted on them, so clients such as
+        :class:`~.the_archivist.TheArchivist` can wait for the pages to be
+        written.
 
         For other requests ("PROJECT" and "BOTH"), requests can come thick
         and fast in the case of multiple file registrations picked up by
@@ -126,12 +129,12 @@ class TheSecretary(tasks.PausingTask):
             self.logger.error(str(e))
         else:
             if msg in ('HOME', 'SEARCH', 'LOG', 'DELPKG', 'DELVER',
-                       'DELFILES'):
+                       'DELFILES', 'BOTHNOW'):
                 self.output.send_msg(msg, data)
-                if msg in ('DELPKG', 'DELVER', 'DELFILES'):
+                if msg in ('DELPKG', 'DELVER', 'DELFILES', 'BOTHNOW'):
                     # Expunge any pending updates of the package from the
                     # buffer as we're going to do them immediately
-                    if msg == 'DELPKG':
+                    if msg in ('DELPKG', 'BOTHNOW'):
                         package = data
                     else:
                         package, _ = data

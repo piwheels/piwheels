@@ -212,6 +212,37 @@ def test_delete_files(task, web_queue, scribe_queue):
         scribe_queue.check()
 
 
+def test_both_now(task, web_queue, scribe_queue):
+    # BOTHNOW is written straight away, superseding any buffered rewrite of
+    # the package, and only acknowledged once TheScribe has written it
+    with mock.patch('piwheels.master.the_secretary.datetime') as dt1, \
+            mock.patch('piwheels.tasks.datetime') as dt2:
+        dt1.now.return_value = dt2.now.return_value = datetime(2018, 1, 1, 12, 0, 0, tzinfo=UTC)
+        web_queue.send_msg('PROJECT', 'foo')
+        task.poll(0)
+        assert web_queue.recv_msg() == ('DONE', None)
+        web_queue.send_msg('PROJECT', 'bar')
+        task.poll(0)
+        assert web_queue.recv_msg() == ('DONE', None)
+        assert set(task.commands) == {'foo', 'bar'}
+        web_queue.send_msg('BOTHNOW', 'foo')
+        scribe_queue.expect('BOTHNOW', 'foo')
+        scribe_queue.send('DONE')
+        task.poll(0)
+        scribe_queue.check()
+        assert web_queue.recv_msg() == ('DONE', None)
+        assert set(task.commands) == {'bar'}
+        assert [entry.package for entry in task.buffer] == ['bar']
+
+        # The rest of the buffer is still written as normal
+        dt1.now.return_value = dt2.now.return_value = datetime(2018, 1, 1, 12, 5, 0, tzinfo=UTC)
+        task.force(task.handle_output)
+        scribe_queue.expect('PROJECT', 'bar')
+        scribe_queue.send('DONE')
+        task.poll(0)
+        scribe_queue.check()
+
+
 def test_upgrade(task, web_queue, scribe_queue):
     with mock.patch('piwheels.master.the_secretary.datetime') as dt1, \
             mock.patch('piwheels.tasks.datetime') as dt2:

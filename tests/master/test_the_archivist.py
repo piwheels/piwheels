@@ -103,7 +103,7 @@ def test_do_archive_run_archives_unpopular_files(db, task, archivist_config,
     assert set(db.execute(
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.ARCHIVE_LOCATION,)}
-    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTHNOW', 'foo')
     task.web_queue.recv_msg.assert_called_once()
 
 
@@ -132,7 +132,28 @@ def test_do_archive_run_unarchives_popular_files(db, task, archivist_config,
     assert set(db.execute(
         "SELECT location FROM files WHERE package_tag = 'foo'"
     )) == {(const.MASTER_LOCATION,)}
-    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTHNOW', 'foo')
+
+
+def test_do_archive_run_deletes_after_index_written(db, task,
+                                                    archivist_config,
+                                                    with_files):
+    # The master's copies must still exist when the index rewrite is
+    # requested, and only be deleted once it has been acknowledged (until
+    # then the index still links to them)
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    for state in with_files:
+        make_file(master_simple, 'foo', state.filename)
+    present = []
+    task.web_queue.recv_msg.side_effect = lambda: present.extend(
+        (master_simple / 'foo' / state.filename).exists()
+        for state in with_files)
+
+    task.do_archive_run()
+
+    assert present and all(present)
+    for state in with_files:
+        assert not (master_simple / 'foo' / state.filename).exists()
 
 
 def test_do_archive_run_skips_missing_files(db, task, archivist_config,
@@ -248,7 +269,7 @@ def test_do_archive_run_stops_on_copy_failure(db, task, archivist_config,
         filenames[0]: const.ARCHIVE_LOCATION,
         filenames[1]: const.MASTER_LOCATION,
     }
-    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTHNOW', 'foo')
 
 
 def test_do_archive_run_skips_package_on_copy_failure(db, task,
@@ -282,7 +303,7 @@ def test_do_archive_run_skips_package_on_copy_failure(db, task,
     for filename in filenames:
         assert (archive_simple / 'foo' / filename).exists()
         assert not (master_simple / 'foo' / filename).exists()
-    task.web_queue.send_msg.assert_called_once_with('BOTH', 'foo')
+    task.web_queue.send_msg.assert_called_once_with('BOTHNOW', 'foo')
     assert logged(caplog, 'skipped rest of bar while archiving')
     assert logged(caplog, 'finished archive run')
 

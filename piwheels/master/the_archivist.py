@@ -233,8 +233,12 @@ class TheArchivist(tasks.PauseableTask):
         # below leaves a harmless duplicate, never a dangling database
         # reference
         self.db.set_files_location(moved, new_location)
-        # BOTH, not PROJECT: the simple index is what links to the files
-        self.web_queue.send_msg('BOTH', package)
+        # Not PROJECT: the simple index is what links to the files. And not
+        # BOTH, which TheSecretary only buffers: the source files can't be
+        # deleted until the index no longer links to them, and a buffered
+        # rewrite can wait behind hours of others (e.g. during a rebuild of
+        # every page). BOTHNOW is only acknowledged once it's been written
+        self.web_queue.send_msg('BOTHNOW', package)
         self.web_queue.recv_msg()
         for filename in moved:
             delete_file(src_simple, package, filename)
