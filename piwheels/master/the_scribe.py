@@ -184,6 +184,10 @@ class TheScribe(tasks.PauseableTask):
         * "BOTH", a request to write the index and project page for the
           specified package
 
+        * "BOTHNOW", the same as "BOTH", but passed straight through by
+          :class:`TheSecretary` rather than buffered, for callers which must
+          wait until the pages have been written
+
         * "PROJECT", a request to write just the project page for the specified
           package
 
@@ -208,9 +212,9 @@ class TheScribe(tasks.PauseableTask):
         except IOError as e:
             self.logger.error(str(e))
         else:
-            if msg in ('BOTH', 'PROJECT'):
+            if msg in ('BOTH', 'BOTHNOW', 'PROJECT'):
                 package = data
-                if msg == 'BOTH':
+                if msg in ('BOTH', 'BOTHNOW'):
                     self.write_pages(package, both=True)
                 else:
                     self.write_pages(package)

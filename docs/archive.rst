@@ -19,9 +19,13 @@ which periodically:
 #. Queries the database for archived files whose builds have become popular
    again, and moves them back to the master.
 #. For each affected package, updates the database's record of the new
-   file location(s) and requests a rebuild of that package's index page.
+   file location(s) and rewrites that package's index and project pages,
+   waiting until they've been written. These rewrites aren't queued behind
+   other page rewrites (such as a rebuild of every project page), so they
+   happen straight away.
 #. Deletes the source-side copy of each file once it's confirmed to have
-   been copied and the database/index have been updated.
+   been copied and the database and index have been updated, so the index
+   never links to a file that's been removed.
 
 This task is only enabled when :option:`piw-master --archive-dir` is given
 (pointing at the archive's web root on the archive server's mount). Its

@@ -283,6 +283,7 @@ the_scribe = Protocol(recv={
     'DELFILES': ExactSequence([str, [str]]),  # package, filenames
     'PROJECT': str,  # package name
     'BOTH':    str,  # package name
+    'BOTHNOW': str,  # package name; written immediately, not buffered
     'LOG':     ExactSequence([int, str]),  # build_id, log
     'HOME':    _master_stats,  # statistics
     'SEARCH':  {str: ExactSequence([int, int])},  # package: (downloads-recent, downloads-all)

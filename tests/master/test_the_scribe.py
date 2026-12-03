@@ -237,13 +237,14 @@ def test_write_log(db_queue, task, scribe_queue, master_config):
             assert arc.read() == 'foo bar baz'
 
 
-def test_write_pkg_index(db_queue, task, scribe_queue, master_config, project_data):
+@pytest.mark.parametrize('msg', ['BOTH', 'BOTHNOW'])
+def test_write_pkg_index(db_queue, task, scribe_queue, master_config, project_data, msg):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
     db_queue.expect('ABIINFO')
     db_queue.send('OK', ABI_INFO)
     task.once()
-    scribe_queue.send_msg('BOTH', 'foo')
+    scribe_queue.send_msg(msg, 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
     db_queue.expect('GETPKGNAMES', 'foo')
