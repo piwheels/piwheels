@@ -549,6 +549,20 @@ def test_store_rewrites_pending(db_intf, db, with_package):
     assert db_intf.load_rewrites_pending() == state
 
 
+def test_delete_rewrites_pending(db_intf, db, with_package):
+    state = [
+        RewritePendingRow('foo', datetime(2001, 1, 1, 12, 34, 56, tzinfo=UTC), 'PROJECT'),
+        RewritePendingRow('bar', datetime(2001, 1, 1, 12, 35, 0, tzinfo=UTC), 'BOTH'),
+        RewritePendingRow('baz', datetime(2001, 1, 1, 12, 36, 0, tzinfo=UTC), 'PROJECT'),
+    ]
+    db_intf.save_rewrites_pending(state)
+    # Packages not in the table are ignored
+    db_intf.delete_rewrites_pending(['foo', 'baz', 'quux'])
+    assert db_intf.load_rewrites_pending() == state[1:2]
+    db_intf.delete_rewrites_pending([])
+    assert db_intf.load_rewrites_pending() == state[1:2]
+
+
 def test_store_rewrites_pending_session_timezone(db_intf, db, with_package):
     # The timestamps must survive the round trip whatever the database
     # session's timezone; added_at is a TIMESTAMP (without time zone) holding

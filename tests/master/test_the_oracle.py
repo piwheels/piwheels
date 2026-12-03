@@ -420,6 +420,16 @@ def test_store_rewrites_pending(db_client, db, with_package):
     assert db_client.load_rewrites_pending() == state
 
 
+def test_delete_rewrites_pending(db_client, db, with_package):
+    state = [
+        ('foo', datetime(2001, 1, 1, 12, 34, 56, tzinfo=UTC), 'PROJECT'),
+        ('bar', datetime(2001, 1, 1, 12, 35, 0, tzinfo=UTC), 'BOTH'),
+    ]
+    db_client.save_rewrites_pending(state)
+    db_client.delete_rewrites_pending(['foo'])
+    assert db_client.load_rewrites_pending() == state[1:]
+
+
 def test_bogus_request(db_client, db):
     with pytest.raises(IOError):
         db_client._execute('FOO')

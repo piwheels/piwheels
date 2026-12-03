@@ -404,6 +404,7 @@ the_oracle = Protocol(recv={
     'FILEDEPS':    str,                        # filename
     'SAVERWP':     [ExactSequence([str, dt.datetime, str])],
     'LOADRWP':     NoData,
+    'DELRWP':      [str],                      # packages
 }, send={
     'OK':          Extra,  # result XXX refine this? Would mean separate returns...
     'ERROR':       str,    # message

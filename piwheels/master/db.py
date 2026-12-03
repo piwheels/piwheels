@@ -953,6 +953,19 @@ class Database:
                     for (package, added_at, command) in queue
                 ]],))
 
+    @rpc('DELRWP')
+    def delete_rewrites_pending(self, packages):
+        """
+        Remove *packages* (a list of package names) from the saved
+        rewrites-pending queue, once :class:`TheSecretary` has had their
+        pages written (or dropped them).
+        """
+        # NOTE: the outer list works around SQLAlchemy treating a list of
+        # parameters as several executions; see save_rewrites_pending above
+        with self._conn.begin():
+            self._conn.execute(
+                "VALUES (delete_rewrites_pending(%s))", [(list(packages),)])
+
     @rpc('LOADRWP')
     def load_rewrites_pending(self):
         """
