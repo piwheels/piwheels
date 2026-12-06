@@ -32,12 +32,16 @@ import logging
 from queue import Queue
 from pathlib import Path
 from unittest import mock
+from threading import Thread
 
 import pytest
 
 from conftest import find_messages, WHEEL_METADATA_CONTENT
 from piwheels import __version__
-from piwheels.audit.audit_packages import main, check_wheel_metadata_file
+from piwheels import const, protocols, transport
+from piwheels.audit.audit_packages import (
+    main, check_package_index, check_project_pages, check_wheel_metadata_file,
+    request_rewrites)
 
 
 @pytest.fixture()
@@ -326,3 +330,199 @@ def test_check_wheel_metadata_file_missing_creates(tmpdir, wheel_bytes):
     assert result == wheel.with_suffix('.whl.metadata')
     assert result.exists()
     assert result.read_bytes() == WHEEL_METADATA_CONTENT
+
+
+def audit_config(output, missing=None, **kwargs):
+    config = mock.Mock(output_path=output, archive_dir=None,
+                       missing_file=missing, extra_file=None,
+                       broken_file=None, delete_extras=False, hashes=False,
+                       create_missing_metadata=False, copy_missing=False,
+                       ensure_project_symlinks=False)
+    for key, value in kwargs.items():
+        setattr(config, key, value)
+    return config
+
+
+def write_index(pkg_dir, *filenames):
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / 'index.html').write_text(''.join(
+        '<a href="{f}#sha256=abc">{f}</a>\n'.format(f=f) for f in filenames))
+
+
+def test_check_package_index_missing_dir(output, simple):
+    # e.g. a new package whose pages haven't been written yet: reported, and
+    # the audit carries on with the next package
+    missing = mock.Mock()
+    db = mock.Mock()
+    assert check_package_index(audit_config(output, missing), 'foo', db)
+    missing.write.assert_any_call(str(simple / 'foo'))
+    db.get_package_aliases.assert_not_called()
+
+
+def test_check_package_index_missing_index(output, simple):
+    (simple / 'foo').mkdir()
+    missing = mock.Mock()
+    db = mock.Mock()
+    assert check_package_index(audit_config(output, missing), 'foo', db)
+    missing.write.assert_any_call(str(simple / 'foo' / 'index.html'))
+    db.get_package_aliases.assert_not_called()
+
+
+def test_check_package_index_good(output, simple):
+    write_index(simple / 'foo', 'foo-0.1-py3-none-any.whl')
+    (simple / 'foo' / 'foo-0.1-py3-none-any.whl').touch()
+    (simple / 'foo' / 'foo-0.1-py3-none-any.whl.metadata').touch()
+    db = mock.Mock()
+    db.get_package_aliases.return_value = []
+    assert not check_package_index(audit_config(output), 'foo', db)
+
+
+def mock_db(**locations):
+    db = mock.Mock()
+    db.get_package_aliases.return_value = []
+    db.get_project_data.return_value = {'releases': {'0.2': {'files': {
+        filename: {'location': location}
+        for filename, location in locations.items()
+    }}}}
+    return db
+
+
+WHEEL = 'foo-0.2-py3-none-any.whl'
+
+
+@pytest.fixture()
+def archive(output):
+    archive = output / 'archive'
+    (archive / 'simple' / 'foo').mkdir(parents=True)
+    return archive
+
+
+def test_check_package_index_stale_keeps_extras(output, simple, archive):
+    # The index links to a file on the master, but the database says it's
+    # been moved to the archive (and the index wasn't rewritten): the
+    # package needs rewriting, and the file on the archive mustn't be deleted
+    # as an extra, as it's the one the index should link to
+    write_index(simple / 'foo', WHEEL)
+    archived = archive / 'simple' / 'foo' / WHEEL
+    archived.touch()
+    db = mock_db(**{WHEEL: const.ARCHIVE_LOCATION})
+    config = audit_config(output, delete_extras=True, archive_dir=archive)
+    assert check_package_index(config, 'foo', db)
+    assert archived.exists()
+    assert not (simple / 'foo' / WHEEL).exists()
+
+
+def test_check_package_index_misplaced_reported(output, simple, archive):
+    # The index and database agree the file's on the master, but it's on the
+    # archive: rewriting won't help, and without --copy-missing it's only
+    # reported (and not deleted as an extra)
+    write_index(simple / 'foo', WHEEL)
+    archived = archive / 'simple' / 'foo' / WHEEL
+    archived.touch()
+    db = mock_db(**{WHEEL: const.MASTER_LOCATION})
+    config = audit_config(output, delete_extras=True, archive_dir=archive)
+    assert not check_package_index(config, 'foo', db)
+    assert archived.exists()
+    assert not (simple / 'foo' / WHEEL).exists()
+
+
+def test_check_package_index_misplaced_copied(output, simple, archive):
+    write_index(simple / 'foo', WHEEL)
+    archived = archive / 'simple' / 'foo' / WHEEL
+    archived.write_bytes(b'wheel')
+    archived.with_name(WHEEL + '.metadata').write_bytes(b'metadata')
+    db = mock_db(**{WHEEL: const.MASTER_LOCATION})
+    config = audit_config(output, archive_dir=archive, copy_missing=True)
+    with mock.patch('piwheels.audit.audit_packages.archive_mounted',
+                    return_value=True):
+        assert not check_package_index(config, 'foo', db)
+    assert (simple / 'foo' / WHEEL).read_bytes() == b'wheel'
+    assert (simple / 'foo' / (WHEEL + '.metadata')).read_bytes() == b'metadata'
+    # The archive's copy is left alone (it's reported as an extra)
+    assert archived.exists()
+
+
+def test_check_package_index_misplaced_unmounted(output, simple, archive):
+    # Nothing's copied if the archive isn't mounted
+    write_index(simple / 'foo', WHEEL)
+    (archive / 'simple' / 'foo' / WHEEL).touch()
+    db = mock_db(**{WHEEL: const.MASTER_LOCATION})
+    config = audit_config(output, archive_dir=archive, copy_missing=True)
+    with mock.patch('piwheels.audit.audit_packages.archive_mounted',
+                    return_value=False):
+        assert not check_package_index(config, 'foo', db)
+    assert not (simple / 'foo' / WHEEL).exists()
+
+
+def test_check_package_index_deletes_extras(output, simple):
+    write_index(simple / 'foo')
+    extra = simple / 'foo' / 'foo-0.1-py3-none-any.whl'
+    extra.touch()
+    db = mock.Mock()
+    db.get_package_aliases.return_value = []
+    config = audit_config(output, delete_extras=True)
+    assert not check_package_index(config, 'foo', db)
+    assert not extra.exists()
+
+
+def test_check_project_pages(output):
+    project_dir = output / 'project' / 'foo'
+    missing = mock.Mock()
+    config = audit_config(output, missing)
+    assert check_project_pages(config, 'foo')
+    missing.write.assert_any_call(str(project_dir / 'index.html'))
+    missing.write.assert_any_call(str(project_dir / 'json' / 'index.json'))
+    (project_dir / 'json').mkdir(parents=True)
+    (project_dir / 'index.html').touch()
+    (project_dir / 'json' / 'index.json').touch()
+    assert not check_project_pages(config, 'foo')
+
+
+@pytest.fixture()
+def import_queue_name(tmpdir):
+    return 'ipc://' + str(tmpdir.join('import-queue'))
+
+
+@pytest.fixture()
+def import_queue(mock_context, import_queue_name):
+    # mock_context stops request_rewrites closing the shared context
+    queue = mock_context.socket(transport.REP, protocol=protocols.mr_chase)
+    queue.hwm = 1
+    queue.bind(import_queue_name)
+    yield queue
+    queue.close()
+
+
+def test_request_rewrites(output, import_queue, import_queue_name):
+    config = audit_config(output, import_queue=import_queue_name, timeout=10)
+    replies = [('DONE', 'REBUILD'), ('ERROR', 'unknown package bar')]
+    received = []
+
+    def master():
+        for reply in replies:
+            received.append(import_queue.recv_msg())
+            import_queue.send_msg(*reply)
+
+    thread = Thread(target=master, daemon=True)
+    thread.start()
+    request_rewrites(config, ['foo', 'bar'])
+    thread.join(10)
+    assert received == [('REBUILD', ['BOTH', 'foo']),
+                        ('REBUILD', ['BOTH', 'bar'])]
+
+
+def test_request_rewrites_no_master(output, mock_context,
+                                    import_queue_name):
+    config = audit_config(output, import_queue=import_queue_name, timeout=0.1)
+    with pytest.raises(RuntimeError, match='no reply from the master'):
+        request_rewrites(config, ['foo'])
+
+
+def test_check_package_index_no_archive_dir(output, simple, archive, caplog):
+    # A package with nothing on the archive has no directory there; that's
+    # not worth a warning
+    write_index(simple / 'bar')
+    config = audit_config(output, archive_dir=archive)
+    with caplog.at_level(logging.WARNING):
+        assert not check_package_index(config, 'bar', mock_db())
+    assert 'could not access archive dir' not in caplog.text
