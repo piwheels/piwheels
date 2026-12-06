@@ -171,6 +171,24 @@ from time to time (e.g. after a large batch of archiving, or if
 
 See :program:`piw-audit-packages` for the full set of options.
 
+If a package's simple index links to files that are missing, the audit
+reports them but won't delete that package's extraneous files, since they
+may be the only copies of the files the index should link to. The database
+decides how to fix each one:
+
+* If the database puts the file somewhere other than the index does, the
+  index is out of date (e.g. it wasn't rewritten after the file moved to or
+  from the archive). Add ``--rewrite-pages`` (with the master running) to
+  have the master rewrite the pages of such packages, and of any whose
+  simple index, project page, or project JSON is missing.
+
+* If the database agrees with the index, the file is in the wrong place.
+  Add ``--copy-missing`` to copy it from the other side (the master or the
+  archive) if it's there. The other side's copy is then extraneous, and is
+  removed by ``--delete-extras``.
+
+Run the audit again afterwards to check the result.
+
 armv6l wheels are relative symlinks to their armv7l counterpart (see
 :func:`~piwheels.states.BuildState.create_armv6_symlink`). Moving the
 armv7l file to or from the archive without its armv6l symlink (or vice
