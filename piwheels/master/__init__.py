@@ -231,6 +231,13 @@ write access to the output directory.
         sys.excepthook = terminal.error_handler
         parser = self.configure_parser()
         config = parser.parse_args(args)
+        if config.unarchive_threshold < config.archive_threshold:
+            # Otherwise a build with downloads between the two would be both
+            # archived and unarchived, moving its files on every run
+            parser.error(
+                '--unarchive-threshold (%d) must not be less than '
+                '--archive-threshold (%d)' % (
+                    config.unarchive_threshold, config.archive_threshold))
         config.output_path = os.path.expanduser(config.output_path)
         if config.archive_dir is not None:
             config.archive_dir = os.path.expanduser(config.archive_dir)
