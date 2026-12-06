@@ -230,6 +230,27 @@ def test_new_ver(mock_events, db_queue, web_queue, task):
     assert task.serial == 4
 
 
+def test_new_ver_invalid(mock_events, db_queue, web_queue, task):
+    # Legacy (non-PEP 440) versions aren't added (#384)
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 2)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '1.0 beta', dt('2018-07-11 16:43:09'), 'source', None),
+    ]
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:09')])
+    db_queue.send('OK', None)
+    db_queue.expect('SETPYPI', 3)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    assert task.serial == 3
+
+
 def test_new_ver_non_canon_pkg_name(mock_events, db_queue, web_queue, task):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {"foo"})

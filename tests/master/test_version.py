@@ -28,6 +28,7 @@
 
 from piwheels.master.version import parse_version
 
+
 def test_parse_version():
     # check that no exception is raised for valid and legacy versions
     parse_version('1.0.0')
@@ -37,3 +38,31 @@ def test_parse_version():
     parse_version('1.0.0-rc1+build123+extra')
     parse_version('1.0beta5prerelease')
     parse_version('Kenneth Reitz')
+
+
+def test_original():
+    assert parse_version('0.1a').original == '0.1a'
+    assert str(parse_version('0.1a')) == '0.1a'
+    assert parse_version('Kenneth Reitz').original == 'Kenneth Reitz'
+
+
+def test_prerelease():
+    assert parse_version('1.0rc1').is_prerelease
+    assert not parse_version('1.0').is_prerelease
+    assert not parse_version('Kenneth Reitz').is_prerelease
+
+
+def test_sort_mixed():
+    # https://github.com/piwheels/piwheels/issues/384: legacy versions sort
+    # below valid ones, rather than raising TypeError
+    versions = ['1.0', 'Kenneth Reitz', '0.9', '1.0rc1', '1.0 beta', '2.0']
+    assert [v.original for v in sorted(map(parse_version, versions))] == [
+        '1.0 beta', 'Kenneth Reitz', '0.9', '1.0rc1', '1.0', '2.0']
+
+
+def test_equivalent_versions_distinct():
+    # "1.0" and "1.0.0" are equal versions, but distinct releases
+    releases = {parse_version(v): v for v in ('1.0', '1.0.0')}
+    assert len(releases) == 2
+    assert parse_version('1.0') == parse_version('1.0')
+    assert parse_version('1.0') != parse_version('1.0.0')

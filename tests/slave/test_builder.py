@@ -930,10 +930,22 @@ def test_validate_wheel_ok(tmpdir, filename, package, version):
 
 
 def test_validate_wheel_legacy_version(tmpdir):
-    # Non-PEP 440 versions can't be compared; they pass
+    # Legacy (non-PEP 440) versions are never right (#384)
     wheel = make_wheel_obj(tmpdir, 'foo-1.0_beta_x-py3-none-any.whl',
                            version='1.0_beta_x')
-    builder.validate_wheel(wheel, 'foo', '1.0 beta x')
+    with pytest.raises(builder.BadWheel, match='version tag'):
+        builder.validate_wheel(wheel, 'foo', '1.0 beta x')
+
+
+def test_validate_wheel_invalid_version_tag(tmpdir):
+    # e.g. copulae 0.6.0, whose version was stamped from git at build time
+    # (with no .git directory in the sdist)
+    filename = ('copulae-fatal_.not.a.git.repository._or.any.of.the.parent.'
+                'directories_..git-cp37-cp37m-linux_armv7l.whl')
+    wheel = make_wheel_obj(tmpdir, filename, name='copulae',
+                           version=filename.split('-')[1])
+    with pytest.raises(builder.BadWheel, match='version tag'):
+        builder.validate_wheel(wheel, 'copulae', '0.6.0')
 
 
 def test_validate_wheel_wrong_package(tmpdir):

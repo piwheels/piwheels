@@ -175,7 +175,8 @@ def do_add(config):
                     'Package name too long (max 200 characters)')
             elif data == 'BADVER':
                 raise RuntimeError(
-                    'Version string too long (max 200 characters)')
+                    'Version string too long (max 200 characters) or not a '
+                    'valid PEP 440 version')
             elif data == 'INTERNAL':
                 raise RuntimeError(
                     'An internal error occurred on the master; check its '

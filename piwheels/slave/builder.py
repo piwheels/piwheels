@@ -190,13 +190,14 @@ def retag_wheel(path):
 
 
 def _versions_match(tag, version):
+    # Both must be valid PEP 440 versions: a tag that isn't (e.g. a version
+    # stamped from a failing command at build time, like "fatal: not a git
+    # repository") is never right, and pip no longer installs wheels for
+    # legacy (non-PEP 440) versions anyway
     try:
         return Version(tag) == Version(version)
     except InvalidVersion:
-        # Legacy (non-PEP 440) versions can't be compared reliably once
-        # they've been escaped into a filename; give them the benefit of the
-        # doubt
-        return True
+        return False
 
 
 def tag_problem(filename, package_tag, version_tag, py_tag, abi_tag,
