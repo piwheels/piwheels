@@ -612,6 +612,23 @@ def test_get_archive_candidates_excludes_deleted(db_intf, db, with_files):
     ]
 
 
+def test_get_archive_candidates_excludes_new_builds(db_intf, db, with_files):
+    # A file built in the last month hasn't had a month to gather downloads,
+    # so it isn't a candidate however few it's had
+    with db.begin():
+        db.execute(
+            "UPDATE builds SET built_at = "
+            "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 day'")
+    assert db_intf.get_archive_candidates(10) == []
+    with db.begin():
+        db.execute(
+            "UPDATE builds SET built_at = "
+            "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '32 days'")
+    assert set(db_intf.get_archive_candidates(10)) == {
+        ('foo', s.filename) for s in with_files
+    }
+
+
 def test_get_unarchive_candidates(db_intf, db, with_files):
     with db.begin():
         db.execute(

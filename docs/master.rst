@@ -83,7 +83,8 @@ Description
 .. option:: --archive-threshold N
 
     Files whose builds received fewer than this many downloads in the last
-    month are moved to the archive (default: ``10``)
+    month are moved to the archive; builds less than a month old are never
+    archived (default: ``10``)
 
 .. option:: --unarchive-threshold N
 

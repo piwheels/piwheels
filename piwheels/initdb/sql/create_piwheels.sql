@@ -20,7 +20,7 @@ CREATE TABLE configuration (
     CONSTRAINT config_pk PRIMARY KEY (id)
 );
 
-INSERT INTO configuration(id, version) VALUES (1, '0.31');
+INSERT INTO configuration(id, version) VALUES (1, '0.32');
 GRANT SELECT ON configuration TO {username};
 
 -- packages
@@ -1496,7 +1496,8 @@ GRANT EXECUTE ON FUNCTION mark_package_files_deleted(TEXT) TO {username};
 -- Returns the (package, filename) of every file currently at
 -- *source_location* whose build received fewer than *max_downloads*
 -- downloads in the last month; these are candidates for moving to the
--- archive.
+-- archive. Only builds over a month old are considered, so that new files
+-- have had a month to gather downloads before they're judged on them.
 -------------------------------------------------------------------------------
 
 CREATE FUNCTION get_archive_candidates(source_location VARCHAR(100), max_downloads INTEGER)
@@ -1517,6 +1518,7 @@ AS $sql$
             AND d.accessed_at > CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 month'
         WHERE f.location = source_location
         AND f.deleted_at IS NULL
+        AND b.built_at < CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 month'
         GROUP BY b.build_id
     )
     SELECT b.package, f.filename

@@ -15,7 +15,9 @@ The :program:`piw-master` service runs an internal task, ``TheArchivist``,
 which periodically:
 
 #. Queries the database for files whose builds received few downloads in the
-   last month, and moves them from the master to the archive server.
+   last month, and moves them from the master to the archive server. Builds
+   less than a month old are left alone, as they haven't had a month to
+   gather downloads.
 #. Queries the database for archived files whose builds have become popular
    again, and moves them back to the master.
 #. For each affected package, updates the database's record of the new
