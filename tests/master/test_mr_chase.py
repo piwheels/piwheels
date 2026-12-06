@@ -451,6 +451,19 @@ def test_add_version_too_long(db_queue, task, import_queue):
     db_queue.check()
 
 
+def test_add_version_invalid(db_queue, task, import_queue):
+    # Legacy (non-PEP 440) versions aren't added (#384)
+    released = datetime(2000, 1, 1, 12, 34, tzinfo=UTC)
+    import_queue.send_msg(
+        'ADDVER', ['Foo', '1.0 beta', '', False, released, False, False, []])
+    db_queue.expect('VEREXISTS', ['foo', '1.0 beta'])
+    db_queue.send('OK', False)
+    task.poll(0)
+    assert import_queue.recv_msg() == ('ERROR', 'BADVER')
+    assert len(task.states) == 0
+    db_queue.check()
+
+
 def test_handle_import_unexpected_error(db_queue, task, import_queue):
     import_queue.send_msg('ADDPKG', ['Foo', 'foos things', '', False, []])
     db_queue.expect('NEWPKG', ['foo', '', 'foos things'])

@@ -36,7 +36,7 @@ Defines the :class:`CloudGazer` task; see class for more details.
 from datetime import timedelta
 
 from .. import protocols, transport, tasks, const
-from ..format import canonicalize_name
+from ..format import canonicalize_name, is_valid_version
 from ..pypi import PyPIEvents
 from .the_oracle import DbClient
 
@@ -125,6 +125,11 @@ class CloudGazer(tasks.PauseableTask):
                     elif description is not None:
                         self.db.set_package_description(package, description)
                 self.add_package_name(package, package_alias, timestamp)
+                if (version is not None and action not in ('yank', 'unyank')
+                        and not is_valid_version(version)):
+                    self.logger.warning(
+                        'ignoring invalid version: %s %s', package, version)
+                    version = None
                 if version is not None:
                     skip = '' if action == 'source' else 'binary only'
                     update = 'BOTH'

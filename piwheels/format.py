@@ -39,6 +39,8 @@ import re
 from math import log
 from datetime import timedelta
 
+from packaging.version import Version, InvalidVersion
+
 
 def format_size(size, suffixes=('B', 'KB', 'MB', 'GB', 'TB', 'PB'), zero='0 B',
                 template='{size:.0f} {suffix}'):
@@ -74,3 +76,17 @@ def canonicalize_name(name):
     # pylint: disable=missing-docstring
     # This is taken from PEP 503.
     return _canonicalize_regex.sub("-", name).lower()
+
+
+def is_valid_version(version):
+    """
+    Returns :data:`True` if *version* is a valid PEP 440 version. Versions
+    that aren't (legacy versions, which PyPI no longer accepts) can't be
+    installed by current versions of pip, so piwheels doesn't add them
+    (see #384).
+    """
+    try:
+        Version(version)
+    except InvalidVersion:
+        return False
+    return True

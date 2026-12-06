@@ -34,7 +34,7 @@ Defines the :class:`MrChase` task; see class for more details.
 """
 
 from datetime import datetime, timezone
-from piwheels.format import canonicalize_name
+from piwheels.format import canonicalize_name, is_valid_version
 
 from .. import const, info, protocols, transport, tasks
 from ..states import BuildState
@@ -280,6 +280,12 @@ class MrChase(tasks.PauseableTask):
             # inserted. PyPI itself enforces no length limit on versions, so
             # this does happen with real packages.
             self.logger.error('version too long: %s %s', package, version)
+            return 'ERROR', 'BADVER'
+        if not is_valid_version(version) and not self.db.test_package_version(
+                package, version):
+            # As cloud_gazer: legacy (non-PEP 440) versions aren't added,
+            # though existing ones can still be updated (e.g. skipped)
+            self.logger.error('invalid version: %s %s', package, version)
             return 'ERROR', 'BADVER'
         aliases = set(aliases) | {package, display_name}
         # Ensure display_name sorts last, so it is treated as display name
