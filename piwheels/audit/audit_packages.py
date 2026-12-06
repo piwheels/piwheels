@@ -143,6 +143,10 @@ number of given packages, or all packages in the index.
     config.output_path = Path(os.path.expanduser(config.output_path))
     if config.archive_dir:
         config.archive_dir = Path(os.path.expanduser(config.archive_dir))
+        if not archive_mounted(config.archive_dir, config.output_path):
+            logging.warning(
+                "archive dir %s is not mounted; files on the archive will "
+                "be reported missing", config.archive_dir)
     config.packages = [canonicalize_name(pkg) for pkg in config.packages]
     db = Database(config.dsn)
     if not config.packages:
@@ -194,10 +198,13 @@ def check_package_index(config, package, db):
     try:
         if config.archive_dir:
             all_files.update(archive_simple_pkg_dir.iterdir())
-    except OSError:
-        logging.warning("could not access archive dir %s",
-            archive_simple_pkg_dir)
+    except FileNotFoundError:
+        # None of the package's files have been archived; any the index
+        # links to on the archive are reported missing below
         pass
+    except OSError as exc:
+        logging.warning("could not access archive dir %s: %s",
+                        archive_simple_pkg_dir, exc)
 
     try:
         all_files.remove(index_file)

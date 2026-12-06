@@ -516,3 +516,13 @@ def test_request_rewrites_no_master(output, mock_context,
     config = audit_config(output, import_queue=import_queue_name, timeout=0.1)
     with pytest.raises(RuntimeError, match='no reply from the master'):
         request_rewrites(config, ['foo'])
+
+
+def test_check_package_index_no_archive_dir(output, simple, archive, caplog):
+    # A package with nothing on the archive has no directory there; that's
+    # not worth a warning
+    write_index(simple / 'bar')
+    config = audit_config(output, archive_dir=archive)
+    with caplog.at_level(logging.WARNING):
+        assert not check_package_index(config, 'bar', mock_db())
+    assert 'could not access archive dir' not in caplog.text
