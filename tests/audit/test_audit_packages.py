@@ -484,8 +484,9 @@ def import_queue_name(tmpdir):
 
 
 @pytest.fixture()
-def import_queue(zmq_context, import_queue_name):
-    queue = zmq_context.socket(transport.REP, protocol=protocols.mr_chase)
+def import_queue(mock_context, import_queue_name):
+    # mock_context stops request_rewrites closing the shared context
+    queue = mock_context.socket(transport.REP, protocol=protocols.mr_chase)
     queue.hwm = 1
     queue.bind(import_queue_name)
     yield queue
@@ -510,7 +511,8 @@ def test_request_rewrites(output, import_queue, import_queue_name):
                         ('REBUILD', ['BOTH', 'bar'])]
 
 
-def test_request_rewrites_no_master(output, import_queue_name):
+def test_request_rewrites_no_master(output, mock_context,
+                                    import_queue_name):
     config = audit_config(output, import_queue=import_queue_name, timeout=0.1)
     with pytest.raises(RuntimeError, match='no reply from the master'):
         request_rewrites(config, ['foo'])
