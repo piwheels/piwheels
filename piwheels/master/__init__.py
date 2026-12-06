@@ -130,8 +130,8 @@ write access to the output directory.
         parser.add_argument(
             '--archive-threshold', metavar='N', type=int, default=10,
             help="Files whose builds received fewer than this many downloads "
-            "in the last month are moved to the archive (default: "
-            "%(default)s)")
+            "in the last month are moved to the archive; builds less than a "
+            "month old are never archived (default: %(default)s)")
         parser.add_argument(
             '--unarchive-threshold', metavar='N', type=int, default=25,
             help="Archived files whose builds received more than this many "
@@ -231,6 +231,13 @@ write access to the output directory.
         sys.excepthook = terminal.error_handler
         parser = self.configure_parser()
         config = parser.parse_args(args)
+        if config.unarchive_threshold < config.archive_threshold:
+            # Otherwise a build with downloads between the two would be both
+            # archived and unarchived, moving its files on every run
+            parser.error(
+                '--unarchive-threshold (%d) must not be less than '
+                '--archive-threshold (%d)' % (
+                    config.unarchive_threshold, config.archive_threshold))
         config.output_path = os.path.expanduser(config.output_path)
         if config.archive_dir is not None:
             config.archive_dir = os.path.expanduser(config.archive_dir)

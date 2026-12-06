@@ -29,6 +29,7 @@
 
 from unittest import mock
 from threading import Thread
+from argparse import ArgumentError
 
 import pytest
 
@@ -112,6 +113,12 @@ def test_version(capsys):
         main(['--version'])
     out, err = capsys.readouterr()
     assert out.strip() == __version__
+
+
+def test_archive_thresholds_overlap():
+    with pytest.raises(ArgumentError,
+                       match='must not be less than --archive-threshold'):
+        main(['--archive-threshold', '30', '--unarchive-threshold', '20'])
 
 
 def test_no_root(caplog):

@@ -83,12 +83,15 @@ Description
 .. option:: --archive-threshold N
 
     Files whose builds received fewer than this many downloads in the last
-    month are moved to the archive (default: ``10``)
+    month are moved to the archive; builds less than a month old are never
+    archived (default: ``10``)
 
 .. option:: --unarchive-threshold N
 
     Archived files whose builds received more than this many downloads in
-    the last month are moved back to the master (default: ``25``)
+    the last month are moved back to the master; must not be less than
+    :option:`--archive-threshold`, so files can't move back and forth
+    between runs (default: ``25``)
 
 .. option:: --archive-interval HOURS
 
