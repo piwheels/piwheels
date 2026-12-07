@@ -142,6 +142,10 @@ write access to the output directory.
             help="The number of hours between automatic archive runs "
             "(default: %(default)s)")
         parser.add_argument(
+            '--archive-delay', metavar='HOURS', type=float, default=None,
+            help="The number of hours after the master starts before the "
+            "first automatic archive run (default: --archive-interval)")
+        parser.add_argument(
             '--archive-timeout', metavar='MINUTES', type=float, default=10,
             help="Cancel the archive run's candidate queries if they take "
             "longer than this (default: %(default)s)")
@@ -231,6 +235,8 @@ write access to the output directory.
         sys.excepthook = terminal.error_handler
         parser = self.configure_parser()
         config = parser.parse_args(args)
+        if config.archive_delay is not None and config.archive_delay < 0:
+            parser.error('--archive-delay must not be negative')
         if config.unarchive_threshold < config.archive_threshold:
             # Otherwise a build with downloads between the two would be both
             # archived and unarchived, moving its files on every run

@@ -77,8 +77,8 @@ class TheArchivist(tasks.PauseableTask):
     space (it's what frees that space); see
     :meth:`~piwheels.master.PiWheelsMaster.check_disk_space`.
 
-    The first run happens one ``--archive-interval`` after the master starts
-    (not immediately), so restarting the master doesn't immediately add the
+    The first run happens ``--archive-delay`` hours after the master starts
+    (by default one ``--archive-interval``, not immediately), so restarting the master doesn't immediately add the
     expensive candidate queries to the database's start-up load. Those
     queries are cancelled if they exceed ``--archive-timeout``. A database
     error abandons the current run without stopping the master; the next run
@@ -103,9 +103,12 @@ class TheArchivist(tasks.PauseableTask):
         self.web_queue = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.web_queue.connect(config.web_queue)
-        self.every(
-            timedelta(hours=config.archive_interval), self.do_archive_run,
-            run_now=False)
+        interval = timedelta(hours=config.archive_interval)
+        if config.archive_delay is None:
+            delay = interval
+        else:
+            delay = timedelta(hours=config.archive_delay)
+        self.every(interval, self.do_archive_run, run_now=False, delay=delay)
 
     def close(self):
         self.db.close()
