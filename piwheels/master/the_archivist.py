@@ -189,7 +189,13 @@ class TheArchivist(tasks.PauseableTask):
                     'stopped %s: only %.1f GB free at %s (minimum %s GB)',
                     verb, free / 2**30, dst_simple.parent, min_free)
                 return
-            filenames = [filename for _, filename in group]
+            # Files before symlinks (the armv6l links to armv7l wheels sort
+            # first), so a link is never left on the destination without
+            # its target
+            filenames = sorted(
+                (filename for _, filename in group),
+                key=lambda filename:
+                    (src_simple / package / filename).is_symlink())
             moved = []
             error = None
             for filename in filenames:
