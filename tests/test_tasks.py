@@ -301,3 +301,30 @@ def test_task_interval_delayed():
     interval.last_run -= timedelta(hours=1)
     interval.poll()
     assert handler.call_count == 1
+
+
+def test_task_interval_custom_delay():
+    handler = mock.Mock()
+    interval = tasks.TaskInterval(
+        timedelta(hours=1), handler, run_now=False,
+        delay=timedelta(minutes=10))
+    interval.poll()
+    assert handler.call_count == 0
+    interval.last_run -= timedelta(minutes=10)
+    interval.poll()
+    assert handler.call_count == 1
+    # After the first run, the interval applies as usual
+    interval.last_run -= timedelta(minutes=10)
+    interval.poll()
+    assert handler.call_count == 1
+    interval.last_run -= timedelta(minutes=50)
+    interval.poll()
+    assert handler.call_count == 2
+
+
+def test_task_interval_zero_delay():
+    handler = mock.Mock()
+    interval = tasks.TaskInterval(
+        timedelta(hours=1), handler, run_now=False, delay=timedelta(0))
+    interval.poll()
+    assert handler.call_count == 1

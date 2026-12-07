@@ -121,6 +121,11 @@ def test_archive_thresholds_overlap():
         main(['--archive-threshold', '30', '--unarchive-threshold', '20'])
 
 
+def test_archive_delay_negative():
+    with pytest.raises(ArgumentError, match='must not be negative'):
+        main(['--archive-delay', '-1'])
+
+
 def test_no_root(caplog):
     with mock.patch('os.geteuid') as geteuid:
         geteuid.return_value = 0

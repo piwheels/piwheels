@@ -33,6 +33,7 @@ from queue import Queue
 from pathlib import Path
 from unittest import mock
 from threading import Thread
+from time import sleep
 
 import pytest
 
@@ -41,7 +42,7 @@ from piwheels import __version__
 from piwheels import const, protocols, transport
 from piwheels.audit.audit_packages import (
     main, check_package_index, check_project_pages, check_wheel_metadata_file,
-    request_rewrites)
+    request_rewrites, MAX_TIMEOUTS)
 
 
 @pytest.fixture()
@@ -512,10 +513,51 @@ def test_request_rewrites(output, import_queue, import_queue_name):
 
 
 def test_request_rewrites_no_master(output, mock_context,
-                                    import_queue_name):
+                                    import_queue_name, caplog):
+    # After MAX_TIMEOUTS requests in a row with no reply, the master is
+    # assumed to be down; every package without a reply is listed
     config = audit_config(output, import_queue=import_queue_name, timeout=0.1)
-    with pytest.raises(RuntimeError, match='no reply from the master'):
-        request_rewrites(config, ['foo'])
+    packages = ['foo', 'bar', 'baz', 'quux', 'xyzzy']
+    with pytest.raises(RuntimeError,
+                       match='rewrites of 5 of 5 packages may not have been'):
+        request_rewrites(config, packages)
+    no_reply = [r.getMessage() for r in caplog.records
+                if r.getMessage().startswith('no reply')]
+    assert len(no_reply) == MAX_TIMEOUTS
+    for package in packages:
+        assert any(r.getMessage() == 'rewrite of pages for %s may not have '
+                   'been requested' % package for r in caplog.records)
+
+
+def test_request_rewrites_slow_master(output, import_queue,
+                                      import_queue_name, caplog):
+    # A request that times out (e.g. while the master is busy writing other
+    # pages) doesn't stop the rest being requested
+    caplog.set_level(logging.INFO)
+    config = audit_config(output, import_queue=import_queue_name, timeout=2)
+    received = []
+
+    def master():
+        # bar's request times out after 2s; baz's is sent then, and replied
+        # to once the master is free 1s later
+        for delay in (0, 3, 0):
+            received.append(import_queue.recv_msg())
+            sleep(delay)
+            import_queue.send_msg('DONE', 'REBUILD')
+
+    thread = Thread(target=master, daemon=True)
+    thread.start()
+    with pytest.raises(RuntimeError,
+                       match='rewrites of 1 of 3 packages may not have been'):
+        request_rewrites(config, ['foo', 'bar', 'baz'])
+    thread.join(10)
+    assert received == [('REBUILD', ['BOTH', 'foo']),
+                        ('REBUILD', ['BOTH', 'bar']),
+                        ('REBUILD', ['BOTH', 'baz'])]
+    assert any(r.getMessage() == 'rewrite of pages for bar may not have been '
+               'requested' for r in caplog.records)
+    assert any(r.getMessage() == 'requested rewrite of pages for baz'
+               for r in caplog.records)
 
 
 def test_check_package_index_no_archive_dir(output, simple, archive, caplog):

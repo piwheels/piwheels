@@ -86,15 +86,21 @@ class TaskInterval:
     Associates *handler*, a method to be periodically called, with *interval*,
     the period of time to wait between runs. If *run_now* is :data:`True`
     (the default) the first run happens immediately, otherwise it happens
-    after the first *interval* has elapsed.
+    after *delay* (a :class:`~datetime.timedelta`, defaulting to
+    *interval*) has elapsed.
     """
-    def __init__(self, interval, handler, run_now=True):
+    def __init__(self, interval, handler, run_now=True, delay=None):
         assert isinstance(interval, timedelta)
         self.interval = interval
-        self.last_run = datetime.now(tz=UTC)
         self.handler = handler
         if run_now:
-            self.force()
+            delay = timedelta(0)
+        elif delay is None:
+            delay = interval
+        assert isinstance(delay, timedelta)
+        # Pretend the last run was long enough ago that the next is due
+        # after *delay*
+        self.last_run = datetime.now(tz=UTC) - interval + delay
 
     def force(self):
         self.last_run = datetime.now(tz=UTC) - self.interval
@@ -183,7 +189,7 @@ class Task(Thread):
         self.sockets[socket] = None
         return socket
 
-    def every(self, interval, handler, *, run_now=True):
+    def every(self, interval, handler, *, run_now=True, delay=None):
         """
         Register *handler* to be called every *interval* periodically.
 
@@ -195,9 +201,13 @@ class Task(Thread):
 
         :param bool run_now:
             If :data:`True` (the default), *handler* first runs as soon as the
-            task starts; otherwise it first runs after *interval* has elapsed.
+            task starts; otherwise it first runs after *delay* has elapsed.
+
+        :param timedelta delay:
+            When *run_now* is :data:`False`, how long after the task starts
+            *handler* first runs; defaults to *interval*.
         """
-        self.intervals.append(TaskInterval(interval, handler, run_now))
+        self.intervals.append(TaskInterval(interval, handler, run_now, delay))
 
     def force(self, handler):
         """

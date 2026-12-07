@@ -479,6 +479,7 @@ def master_config(request, tmpdir):
     config.low_disk = 1
     config.low_disk_resume = 5
     config.archive_dir = None
+    config.archive_delay = None
     return config
 
 

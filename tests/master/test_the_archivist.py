@@ -26,9 +26,10 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import os
 import errno
 import shutil
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -54,6 +55,7 @@ def archivist_config(request, master_config, tmpdir):
     master_config.archive_threshold = 10
     master_config.unarchive_threshold = 1
     master_config.archive_interval = 24
+    master_config.archive_delay = None
     master_config.archive_min_free = 50
     master_config.unarchive_min_free = 20
     master_config.archive_timeout = 10
@@ -308,6 +310,43 @@ def test_do_archive_run_skips_package_on_copy_failure(db, task,
     assert logged(caplog, 'finished archive run')
 
 
+def test_do_archive_run_copies_symlinks_last(db, task, archivist_config):
+    # The armv6l links sort before the armv7l wheels they point to, but are
+    # copied after them, so a link never exists on the archive without its
+    # target
+    master_simple = Path(archivist_config.output_path) / 'simple'
+    archive_simple = Path(archivist_config.archive_dir) / 'simple'
+    make_file(master_simple, 'foo', 'foo-1.0-cp311-cp311-linux_armv7l.whl')
+    (master_simple / 'foo' / 'foo-1.0-cp311-cp311-linux_armv6l.whl'
+     ).symlink_to('foo-1.0-cp311-cp311-linux_armv7l.whl')
+    (master_simple / 'foo' / 'foo-1.0-cp311-cp311-linux_armv6l.whl.metadata'
+     ).symlink_to('foo-1.0-cp311-cp311-linux_armv7l.whl.metadata')
+    candidates = [
+        ('foo', 'foo-1.0-cp311-cp311-linux_armv6l.whl'),
+        ('foo', 'foo-1.0-cp311-cp311-linux_armv7l.whl'),
+    ]
+
+    real_symlink = os.symlink
+    def symlink(target, path):
+        assert (Path(path).parent / target).exists()
+        return real_symlink(target, path)
+
+    with mock.patch('os.symlink', side_effect=symlink) as m, \
+            mock.patch.object(task.db, 'get_archive_candidates',
+                              return_value=candidates), \
+            mock.patch.object(task.db, 'set_files_location') as set_location:
+        task.do_archive_run()
+
+    assert m.call_count == 2
+    assert os.readlink(
+        archive_simple / 'foo' / 'foo-1.0-cp311-cp311-linux_armv6l.whl'
+    ) == 'foo-1.0-cp311-cp311-linux_armv7l.whl'
+    set_location.assert_called_once_with([
+        'foo-1.0-cp311-cp311-linux_armv7l.whl',
+        'foo-1.0-cp311-cp311-linux_armv6l.whl',
+    ], const.ARCHIVE_LOCATION)
+
+
 def test_do_archive_run_stops_when_mount_lost(db, task, archivist_config,
                                               with_files, caplog):
     master_simple = Path(archivist_config.output_path) / 'simple'
@@ -357,6 +396,29 @@ def test_first_run_delayed(task):
             interval.handler = run
             interval.poll()
     assert not run.called
+
+
+def test_first_run_delay_defaults_to_interval(task):
+    interval, = task.intervals
+    assert interval.interval == timedelta(hours=24)
+    # The first run is due one interval after the task starts
+    due = interval.last_run + interval.interval
+    expected = datetime.now(tz=timezone.utc) + timedelta(hours=24)
+    assert abs(due - expected) < timedelta(minutes=1)
+
+
+@pytest.mark.parametrize('delay', [0, 1.5])
+def test_first_run_delay(archivist_config, with_schema, disk_free, delay):
+    archivist_config.archive_delay = delay
+    task = TheArchivist(archivist_config)
+    try:
+        interval, = task.intervals
+        assert interval.interval == timedelta(hours=24)
+        due = interval.last_run + interval.interval
+        expected = datetime.now(tz=timezone.utc) + timedelta(hours=delay)
+        assert abs(due - expected) < timedelta(minutes=1)
+    finally:
+        task.close()
 
 
 def test_queries_use_timeout(task):
