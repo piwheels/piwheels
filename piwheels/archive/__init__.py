@@ -191,7 +191,7 @@ def copy_file(src_simple, dst_simple, package, filename):
     file (if present), from *src_simple* to *dst_simple*, creating the
     destination package directory as required. Symlinks (e.g. the armv6l
     links to armv7l wheels) are preserved as symlinks rather than being
-    dereferenced.
+    dereferenced; their timestamps aren't copied.
 
     Each file is copied to a temporary name and renamed into place once
     both copies are complete, so a copy already in *dst_simple* (e.g. a
@@ -225,7 +225,13 @@ def copy_file(src_simple, dst_simple, package, filename):
             tmp = dst.with_name('.' + dst.name + '.tmp')
             temps.append(tmp)
             tmp.unlink(missing_ok=True)
-            shutil.copy2(src, tmp, follow_symlinks=False)
+            if src.is_symlink():
+                # Not shutil.copy2(follow_symlinks=False): it then sets the
+                # link's timestamps, which sshfs applies to the link's
+                # target instead, failing if that hasn't been copied yet
+                os.symlink(os.readlink(src), tmp)
+            else:
+                shutil.copy2(src, tmp)
         # Metadata first, so the wheel never appears without it
         for (src, dst), tmp in reversed(list(zip(copies, temps))):
             os.replace(tmp, dst)

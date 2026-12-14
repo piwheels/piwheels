@@ -204,6 +204,30 @@ def test_copy_file_replaces_existing(tmpdir):
         'foo-armv7l.whl.metadata'
 
 
+def test_copy_file_symlink_before_target(tmpdir):
+    # A symlink copied before its target (the armv6l links sort before
+    # their armv7l wheels) is created without touching its timestamps:
+    # over sshfs, setting those applies to the missing target and fails
+    src, dst = simple_dirs(tmpdir)
+    (src / 'foo' / 'foo-armv7l.whl').write_bytes(b'wheel')
+    (src / 'foo' / 'foo-armv6l.whl').symlink_to('foo-armv7l.whl')
+    (src / 'foo' / 'foo-armv6l.whl.metadata').symlink_to(
+        'foo-armv7l.whl.metadata')
+    def utime(path, *args, follow_symlinks=True, **kwargs):
+        raise FileNotFoundError(errno.ENOENT, 'No such file or directory')
+    # shutil only uses os.utime on a link if it's listed as supporting
+    # follow_symlinks, which a mock isn't
+    with mock.patch('os.utime', side_effect=utime) as m, \
+            mock.patch('os.supports_follow_symlinks',
+                       os.supports_follow_symlinks | {m}):
+        assert copy_file(src, dst, 'foo', 'foo-armv6l.whl')
+    assert os.readlink(dst / 'foo' / 'foo-armv6l.whl') == 'foo-armv7l.whl'
+    assert os.readlink(dst / 'foo' / 'foo-armv6l.whl.metadata') == \
+        'foo-armv7l.whl.metadata'
+    assert sorted(p.name for p in (dst / 'foo').iterdir()) == [
+        'foo-armv6l.whl', 'foo-armv6l.whl.metadata']
+
+
 def test_copy_file_failure_keeps_existing(tmpdir):
     src, dst = simple_dirs(tmpdir)
     (src / 'foo' / 'foo.whl').write_bytes(b'wheel')

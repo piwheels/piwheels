@@ -31,6 +31,7 @@ Defines :class:`TerminalApplication`, a base class for the console applications
 in the piwheels suite.
 """
 
+import os
 import sys
 import locale
 import logging
@@ -79,7 +80,7 @@ class WidthFormatter(logging.Formatter):
 
     def formatMessage(self, record):
         s = super().formatMessage(record)
-        if len(s) > self.maxwidth:
+        if self.maxwidth is not None and len(s) > self.maxwidth:
             s = s[:self.maxwidth - len(self.ellipsis)] + self.ellipsis
         return s
 
@@ -126,7 +127,11 @@ def configure_logging(log_level, log_filename=None, console_name=False):
     """
     _CONSOLE.setLevel(log_level)
     _CONSOLE.setFormatter(WidthFormatter(
-        '%(name)s: %(message)s' if console_name else '%(message)s'))
+        '%(name)s: %(message)s' if console_name else '%(message)s',
+        # The journal keeps whole lines (and its readers can truncate them
+        # if they like); truncating them there loses the end of messages,
+        # such as the reason an error occurred
+        maxwidth=None if stderr_is_journal() else 120))
     # Yes, this is redundant with the call above but Logger.addHandler checks
     # for (and ignores) dupes
     logging.getLogger().addHandler(_CONSOLE)
@@ -138,6 +143,22 @@ def configure_logging(log_level, log_filename=None, console_name=False):
         log_file.setLevel(min(logging.INFO, log_level))
         logging.getLogger().addHandler(log_file)
     logging.getLogger().setLevel(min(logging.INFO, log_level))
+
+
+def stderr_is_journal():
+    """
+    Returns :data:`True` if stderr is connected to the systemd journal (as it
+    is for the piw-master service), according to the ``JOURNAL_STREAM``
+    environment variable systemd sets. That's inherited by child processes,
+    which may have redirected stderr elsewhere, so the device and inode it
+    names must match stderr's.
+    """
+    try:
+        dev, ino = os.environ['JOURNAL_STREAM'].split(':')
+        st = os.fstat(sys.stderr.fileno())
+        return (st.st_dev, st.st_ino) == (int(dev), int(ino))
+    except (KeyError, ValueError, AttributeError, OSError):
+        return False
 
 
 class ErrorAction(namedtuple('ErrorAction', ('message', 'exitcode'))):

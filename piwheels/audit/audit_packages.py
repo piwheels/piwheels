@@ -133,9 +133,10 @@ number of given packages, or all packages in the index.
         help="The address of the queue used to request page rewrites "
         "(default: %(default)s); this should always be an ipc address")
     parser.add_argument(
-        '--timeout', metavar='SECS', type=float, default=60,
+        '--timeout', metavar='SECS', type=float, default=300,
         help="The number of seconds to wait for the master to reply to each "
-        "rewrite request (default: %(default)s)")
+        "rewrite request; it can be slow to reply while busy writing other "
+        "pages (default: %(default)s)")
     config = parser.parse_args(args)
     terminal.configure_logging(config.log_level, config.log_file)
 
@@ -329,24 +330,55 @@ def check_project_pages(config, package):
     return missing
 
 
+#: The number of rewrite requests in a row with no reply from the master
+#: after which :func:`request_rewrites` assumes it's down and gives up
+MAX_TIMEOUTS = 3
+
+
 def request_rewrites(config, packages):
     """
     Ask the master (via :class:`~piwheels.master.mr_chase.MrChase`, as
     :program:`piw-rebuild` does) to rewrite the simple index and project
     pages of each of *packages*.
+
+    The master can be slow to reply while it's busy writing other pages (a
+    request waits for :class:`~piwheels.master.the_secretary.TheSecretary`,
+    which waits for each page it passes on to be written), so a request
+    with no reply within ``--timeout`` is skipped and the rest are still
+    requested. After :data:`MAX_TIMEOUTS` in a row the master is assumed to
+    be down and the rest aren't attempted. Either way, the packages whose
+    rewrites may not have been requested are listed at the end.
     """
     logging.info('requesting rewrites of pages for %d packages', len(packages))
     ctx = transport.Context()
-    queue = ctx.socket(transport.REQ, protocol=reversed(protocols.mr_chase))
-    queue.hwm = 10
-    queue.connect(config.import_queue)
+    queue = None
+    unrequested = []
+    timeouts = 0
     try:
-        for package in packages:
+        for index, package in enumerate(packages):
+            if timeouts >= MAX_TIMEOUTS:
+                unrequested.extend(packages[index:])
+                break
+            if queue is None:
+                queue = ctx.socket(
+                    transport.REQ, protocol=reversed(protocols.mr_chase))
+                queue.hwm = 10
+                queue.connect(config.import_queue)
             queue.send_msg('REBUILD', ['BOTH', package])
             if not queue.poll(config.timeout):
-                raise RuntimeError(
-                    'no reply from the master at %s; is it running?' %
-                    config.import_queue)
+                logging.error(
+                    'no reply from the master at %s within %s seconds to the '
+                    'rewrite request for %s', config.import_queue,
+                    config.timeout, package)
+                unrequested.append(package)
+                timeouts += 1
+                # A REQ socket can't send another request until it has had
+                # a reply, so start again with a new one; don't wait to
+                # deliver a request the master never received
+                queue.close(linger=0)
+                queue = None
+                continue
+            timeouts = 0
             msg, data = queue.recv_msg()
             if msg == 'DONE':
                 logging.info('requested rewrite of pages for %s', package)
@@ -354,10 +386,20 @@ def request_rewrites(config, packages):
                 logging.error('failed to request rewrite of pages for %s: %s',
                               package, data)
     finally:
-        # Don't wait to deliver a request the master never received
-        queue.close(linger=0)
+        if queue is not None:
+            queue.close(linger=0)
         ctx.close()
-        
+    if unrequested:
+        for package in unrequested:
+            logging.warning('rewrite of pages for %s may not have been '
+                            'requested', package)
+        raise RuntimeError(
+            'rewrites of %d of %d packages may not have been requested (no '
+            'reply from the master at %s; is it running?); request them with '
+            '"piw-rebuild index PACKAGE"' % (
+                len(unrequested), len(packages), config.import_queue))
+
+
 def check_project_symlinks(config, package, aliases):
     """
     Check that all project symlinks exist and are valid. If configured so,

@@ -27,6 +27,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
+import os
 import sys
 import logging
 from unittest import mock
@@ -40,6 +41,7 @@ from piwheels.terminal import (
     configure_logging,
     error_handler,
     yes_no_prompt,
+    stderr_is_journal,
     ErrorHandler,
     WidthFormatter,
 )
@@ -82,6 +84,39 @@ def test_configure_parser_with_logging(tmpdir):
         assert not isinstance(m.return_value.handlers[1].formatter,
                               WidthFormatter)
         assert m.return_value.level == logging.INFO
+
+
+def test_stderr_is_journal(tmpdir):
+    with tmpdir.join('stderr').open('w') as f:
+        st = os.fstat(f.fileno())
+        stream = '%d:%d' % (st.st_dev, st.st_ino)
+        with mock.patch('sys.stderr', f):
+            with mock.patch.dict('os.environ', {'JOURNAL_STREAM': stream}):
+                assert stderr_is_journal()
+            with mock.patch.dict('os.environ', {'JOURNAL_STREAM': '1:2'}):
+                # Inherited, but stderr has been redirected elsewhere
+                assert not stderr_is_journal()
+            with mock.patch.dict('os.environ', {'JOURNAL_STREAM': 'foo'}):
+                assert not stderr_is_journal()
+            with mock.patch.dict('os.environ', clear=True):
+                assert not stderr_is_journal()
+
+
+def test_configure_logging_journal():
+    mock_logger = logging.getLogger('mock')
+    with mock.patch('logging.getLogger', return_value=mock_logger), \
+            mock.patch('piwheels.terminal.stderr_is_journal',
+                       return_value=True):
+        configure_logging(logging.INFO)
+        assert _CONSOLE.formatter.maxwidth is None
+    record = logging.LogRecord(
+        'foo', logging.ERROR, __file__, 1, 'x' * 200, None, None)
+    assert _CONSOLE.formatter.format(record) == 'x' * 200
+    with mock.patch('logging.getLogger', return_value=mock_logger), \
+            mock.patch('piwheels.terminal.stderr_is_journal',
+                       return_value=False):
+        configure_logging(logging.INFO)
+        assert _CONSOLE.formatter.maxwidth == 120
 
 
 def test_error_handler():
