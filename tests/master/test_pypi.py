@@ -275,6 +275,38 @@ def test_pypi_read_missing_description(mock_buffer, mock_json_server):
     ]
 
 
+def test_pypi_read_without_descriptions(mock_buffer, mock_json_server):
+    mock_buffer[:] = [
+        ('foo', '0.1', 1531327388, 'create', 0),
+        ('foo', '0.1', 1531327388, 'add source file foo-0.1.tar.gz', 1),
+        ('bar', '1.0', 1531327389, 'create', 2),
+        ('bar', '1.0', 1531327389, 'add py2.py3 file bar-1.0-py2.py3-none-any.whl', 3),
+    ]
+    mock_json_server['foo'] = 'package foo'
+    events = PyPIEvents(descriptions=False)
+    with mock.patch('piwheels.pypi.pypi_package_description') as desc:
+        assert list(events) == [
+            ('foo', None,  dt('2018-07-11 16:43:08'), 'create', None),
+            ('foo', '0.1', dt('2018-07-11 16:43:08'), 'source', None),
+            ('bar', None,  dt('2018-07-11 16:43:09'), 'create', None),
+            ('bar', '1.0', dt('2018-07-11 16:43:09'), 'create', None),
+        ]
+    assert not desc.called
+
+
+def test_pypi_last_serial(mock_buffer, mock_json_server):
+    mock_buffer[:] = [
+        ('foo', '0.1', 1531327388, 'create', 0),
+        ('foo', '0.1', 1531327388, 'add source file foo-0.1.tar.gz', 1),
+        ('bar', '1.0', 1531327389, 'create', 2),
+        ('bar', '1.0', 1531327389, 'add py2.py3 file bar-1.0-py2.py3-none-any.whl', 3),
+    ]
+    events = PyPIEvents(descriptions=False)
+    assert events.last_serial is None
+    serials = [events.last_serial for event in events]
+    assert serials == [0, 1, 2, 3]
+
+
 def test_pypi_read_huge_description(mock_buffer, mock_json_server):
     mock_buffer[:] = [
         ('foo', '0.1', 1531327388, 'create', 0),

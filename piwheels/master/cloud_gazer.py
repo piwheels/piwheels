@@ -33,11 +33,12 @@ Defines the :class:`CloudGazer` task; see class for more details.
     :members:
 """
 
+from time import monotonic
 from datetime import timedelta
 
 from .. import protocols, transport, tasks, const
 from ..format import canonicalize_name, is_valid_version
-from ..pypi import PyPIEvents
+from ..pypi import PyPIEvents, pypi_package_description
 from .the_oracle import DbClient
 
 
@@ -46,15 +47,30 @@ class CloudGazer(tasks.PauseableTask):
     This task scrapes PyPI for the list of available packages, and the versions
     of those packages. This information is written into the backend database
     for :class:`~.the_architect.TheArchitect` to use.
+
+    PyPI's events are read in batches of up to 50,000, which can take hours
+    to process when catching up (e.g. after an outage). So that stopping the
+    master isn't held up for that long, and so that progress isn't lost if
+    the master is stopped (or dies) part way through a batch, the task stops
+    between events when asked to quit, and records the serial it has reached
+    every :attr:`save_interval` seconds as well as at the end of each batch.
+    Project descriptions are only looked up when a package or version is new
+    to the database, rather than for every event.
     """
     name = 'master.cloud_gazer'
 
     def __init__(self, config):
         super().__init__(config)
         self.db = DbClient(config, self.logger)
+        self.pypi_json = config.pypi_json
         self.pypi = PyPIEvents(
             pypi_xmlrpc=config.pypi_xmlrpc,
-            pypi_json=config.pypi_json)
+            pypi_json=config.pypi_json,
+            descriptions=False)
+        self.quitting = False
+        # Seconds between saves of the serial reached part way through a
+        # batch of events
+        self.save_interval = 60
         self.web_queue = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.web_queue.connect(config.web_queue)
@@ -68,6 +84,14 @@ class CloudGazer(tasks.PauseableTask):
         else:
             self.skip_default = ''
         self.every(timedelta(seconds=10), self.read_pypi)
+
+    def quit(self):
+        """
+        Overridden to stop reading PyPI events after the current one, rather
+        than at the end of the batch.
+        """
+        self.quitting = True
+        super().quit()
 
     def once(self):
         self.logger.info('retrieving current state')
@@ -84,82 +108,121 @@ class CloudGazer(tasks.PauseableTask):
         self.db.add_package_name(package, package_alias, timestamp)
 
     def read_pypi(self):
-        for package_alias, version, timestamp, action, description in self.pypi:
-            package = canonicalize_name(package_alias)
-            if package is not None and len(package) > 200:
+        """
+        Process the next batch of PyPI events, if any.
+        """
+        last_save = monotonic()
+        for event in self.pypi:
+            self.handle_event(*event)
+            if self.quitting:
                 self.logger.warning(
-                    'ignoring package with silly length: %s', package)
-                continue
-            if version is not None and len(version) > 200:
-                self.logger.warning(
-                    'ignoring version with silly length: %s %s', package, version)
-                continue
-            if action == 'remove':
-                if version is None:
-                    self.logger.info('marking package %s for deletion', package)
-                    self.db.skip_package(package, 'deleted')
-                    self.packages.discard(package)
-                    self.web_queue.send_msg('DELPKG', package)
-                    self.skip_queue.send_msg('DELPKG', package)
-                    self.web_queue.recv_msg()
-                    self.skip_queue.recv_msg()
-                    self.db.delete_package(package)
-                else:
-                    self.logger.info('marking package %s version %s for deletion',
-                                     package, version)
-                    self.db.skip_package_version(package, version, 'deleted')
-                    self.web_queue.send_msg('DELVER', (package, version))
-                    self.skip_queue.send_msg('DELVER', (package, version))
-                    self.web_queue.recv_msg()
-                    self.skip_queue.recv_msg()
-                    self.db.delete_version(package, version)
+                    'stopped reading PyPI events during shutdown')
+                self.save_serial(self.pypi.last_serial + 1)
+                return
+            if monotonic() - last_save >= self.save_interval:
+                self.save_serial(self.pypi.last_serial + 1)
+                last_save = monotonic()
+        self.save_serial(self.pypi.serial)
+
+    def save_serial(self, serial):
+        """
+        Record that PyPI events have been processed up to (but not including)
+        *serial*, so reading resumes from there when the master next starts.
+        """
+        if self.serial < serial:
+            self.serial = serial
+            self.db.set_pypi_serial(serial)
+
+    def get_description(self, package, description):
+        """
+        Return *description* if it's known, otherwise look up *package*'s
+        description on PyPI.
+        """
+        if description is None:
+            description = pypi_package_description(
+                package, pypi_url=self.pypi_json)
+        return description
+
+    def handle_event(self, package_alias, version, timestamp, action,
+                     description):
+        """
+        Process a single PyPI event.
+        """
+        package = canonicalize_name(package_alias)
+        if package is not None and len(package) > 200:
+            self.logger.warning(
+                'ignoring package with silly length: %s', package)
+            return
+        if version is not None and len(version) > 200:
+            self.logger.warning(
+                'ignoring version with silly length: %s %s', package, version)
+            return
+        if action == 'remove':
+            if version is None:
+                self.logger.info('marking package %s for deletion', package)
+                self.db.skip_package(package, 'deleted')
+                self.packages.discard(package)
+                self.web_queue.send_msg('DELPKG', package)
+                self.skip_queue.send_msg('DELPKG', package)
+                self.web_queue.recv_msg()
+                self.skip_queue.recv_msg()
+                self.db.delete_package(package)
             else:
-                if package not in self.packages:
-                    self.packages.add(package)
-                    if self.db.add_new_package(package, skip=self.skip_default,
-                                               description=description or ''):
-                        self.logger.info('added package %s', package)
-                        self.add_package_name(package, package_alias, timestamp)
-                        self.web_queue.send_msg('BOTH', package)
-                        self.web_queue.recv_msg()
-                    elif description is not None:
-                        self.db.set_package_description(package, description)
-                self.add_package_name(package, package_alias, timestamp)
-                if (version is not None and action not in ('yank', 'unyank')
-                        and not is_valid_version(version)):
-                    self.logger.warning(
-                        'ignoring invalid version: %s %s', package, version)
-                    version = None
-                if version is not None:
-                    skip = '' if action == 'source' else 'binary only'
-                    update = 'BOTH'
-                    if action == 'yank':
-                        self.db.yank_version(package, version)
-                        self.logger.info(
-                            'yanked package %s version %s', package, version)
-                    elif action == 'unyank':
-                        self.db.unyank_version(package, version)
-                        self.logger.info(
-                            'unyanked package %s version %s', package, version)
-                    elif self.db.add_new_package_version(package, version,
-                                                         timestamp, skip):
-                        self.logger.info(
-                            'added package %s version %s', package, version)
-                        if action != 'source':
-                            self.logger.info(
-                                'disabled package %s version %s (binary only)',
-                                package, version)
-                        if description is not None:
-                            self.db.set_package_description(
-                                package, description)
-                    elif action == 'source' and self.db.get_version_skip(
-                            package, version) == 'binary only':
-                        self.db.skip_package_version(package, version, '')
-                        self.logger.info(
-                            'enabled package %s version %s', package, version)
-                        update = 'PROJECT'
-                    self.web_queue.send_msg(update, package)
+                self.logger.info('marking package %s version %s for deletion',
+                                 package, version)
+                self.db.skip_package_version(package, version, 'deleted')
+                self.web_queue.send_msg('DELVER', (package, version))
+                self.skip_queue.send_msg('DELVER', (package, version))
+                self.web_queue.recv_msg()
+                self.skip_queue.recv_msg()
+                self.db.delete_version(package, version)
+        else:
+            if package not in self.packages:
+                self.packages.add(package)
+                description = self.get_description(package, description)
+                if self.db.add_new_package(package, skip=self.skip_default,
+                                           description=description or ''):
+                    self.logger.info('added package %s', package)
+                    self.add_package_name(package, package_alias, timestamp)
+                    self.web_queue.send_msg('BOTH', package)
                     self.web_queue.recv_msg()
-        if self.serial < self.pypi.serial:
-            self.serial = self.pypi.serial
-            self.db.set_pypi_serial(self.serial)
+                elif description is not None:
+                    self.db.set_package_description(package, description)
+            self.add_package_name(package, package_alias, timestamp)
+            if (version is not None and action not in ('yank', 'unyank')
+                    and not is_valid_version(version)):
+                self.logger.warning(
+                    'ignoring invalid version: %s %s', package, version)
+                version = None
+            if version is not None:
+                skip = '' if action == 'source' else 'binary only'
+                update = 'BOTH'
+                if action == 'yank':
+                    self.db.yank_version(package, version)
+                    self.logger.info(
+                        'yanked package %s version %s', package, version)
+                elif action == 'unyank':
+                    self.db.unyank_version(package, version)
+                    self.logger.info(
+                        'unyanked package %s version %s', package, version)
+                elif self.db.add_new_package_version(package, version,
+                                                     timestamp, skip):
+                    self.logger.info(
+                        'added package %s version %s', package, version)
+                    if action != 'source':
+                        self.logger.info(
+                            'disabled package %s version %s (binary only)',
+                            package, version)
+                    description = self.get_description(
+                        package, description)
+                    if description is not None:
+                        self.db.set_package_description(
+                            package, description)
+                elif action == 'source' and self.db.get_version_skip(
+                        package, version) == 'binary only':
+                    self.db.skip_package_version(package, version, '')
+                    self.logger.info(
+                        'enabled package %s version %s', package, version)
+                    update = 'PROJECT'
+                self.web_queue.send_msg(update, package)
+                self.web_queue.recv_msg()

@@ -270,6 +270,14 @@ class PyPIEvents:
     :param int cache_size:
         The size of the internal cache used to attempt to avoid duplicate
         reports.
+
+    :param bool descriptions:
+        If :data:`True` (the default), each new package or version is
+        reported with its project description, looked up with a request to
+        PyPI's JSON API. If :data:`False`, the description is always
+        :data:`None`, leaving the caller to look it up only when it needs it
+        (e.g. when the version is new to it), which is much quicker when
+        most events are already known (e.g. when re-reading events).
     """
     # pylint: disable=too-few-public-methods
     add_file_re = re.compile(r'^add ([^ ]+) file')
@@ -280,8 +288,10 @@ class PyPIEvents:
 
     def __init__(self, *, pypi_xmlrpc='https://pypi.org/pypi',
                  pypi_json='https://pypi.org/pypi',
-                 serial=0, cache_size=1000):
+                 serial=0, cache_size=1000, descriptions=True):
         self._buffer = PyPIBuffer(serial=serial, pypi_xmlrpc=pypi_xmlrpc)
+        self._descriptions = descriptions
+        self._last_serial = None
         self._next_read = datetime.now(tz=UTC)
         # Keep a list of the last cache_size (package, version) tuples so we
         # can make a vague attempt at reducing duplicate reports
@@ -297,11 +307,25 @@ class PyPIEvents:
     def serial(self, value):
         self._buffer.serial = value
 
+    @property
+    def last_serial(self):
+        """
+        The serial of the PyPI event behind the most recently yielded
+        report, or :data:`None` if nothing has been yielded yet. Reading can
+        resume after it by setting :attr:`serial` to one more than this. That
+        allows a consumer to record its progress part way through a batch of
+        events, as :attr:`serial` only moves on once a whole batch has been
+        read.
+        """
+        return self._last_serial
+
     def _get_description(self, package):
         """
         Look up the project description for *package* using PyPI's legacy JSON
-        API
+        API (unless descriptions are disabled)
         """
+        if not self._descriptions:
+            return None
         return pypi_package_description(package, pypi_url=self._pypi_json)
 
     def _check_new_version(self, package, version, timestamp, action):
@@ -327,6 +351,7 @@ class PyPIEvents:
             events = list(self._buffer)
             if events:
                 for (package, version, timestamp, action, serial) in events:
+                    self._last_serial = serial
                     timestamp = datetime.fromtimestamp(timestamp, tz=UTC)
                     match = self.add_file_re.search(action)
                     if match is not None:
