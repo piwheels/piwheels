@@ -29,7 +29,7 @@
 import os
 import errno
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -37,7 +37,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from piwheels import const
-from piwheels.master.the_archivist import TheArchivist
+from piwheels.master.the_archivist import TheArchivist, next_time
 
 
 def make_file(base_simple, package, filename, content=b'wheel-bytes',
@@ -56,6 +56,7 @@ def archivist_config(request, master_config, tmpdir):
     master_config.unarchive_threshold = 1
     master_config.archive_interval = 24
     master_config.archive_delay = None
+    master_config.archive_at = None
     master_config.archive_min_free = 50
     master_config.unarchive_min_free = 20
     master_config.archive_timeout = 10
@@ -476,3 +477,41 @@ def test_quit_stops_moving_files(db, task, archivist_config, with_files):
     for state in with_files:
         assert (master_simple / 'foo' / state.filename).exists()
     task.web_queue.send_msg.assert_not_called()
+
+
+@pytest.mark.parametrize('now, expected', [
+    (datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc),
+     datetime(2026, 12, 14, 3, 30, tzinfo=timezone.utc)),
+    (datetime(2026, 12, 14, 3, 30, tzinfo=timezone.utc),
+     datetime(2026, 12, 15, 3, 30, tzinfo=timezone.utc)),
+    (datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc),
+     datetime(2026, 12, 15, 3, 30, tzinfo=timezone.utc)),
+])
+def test_next_time(now, expected):
+    assert next_time(time(3, 30), now) == expected
+
+
+def test_archive_at(archivist_config, with_schema, disk_free):
+    archivist_config.archive_at = time(3, 30)
+    task = TheArchivist(archivist_config)
+    try:
+        interval, = task.intervals
+        assert interval.handler == task.check_archive_time
+        assert task.next_run == next_time(time(3, 30))
+        with mock.patch.object(task, 'do_archive_run') as run:
+            # Not yet time
+            task.check_archive_time()
+            assert not run.called
+            # Time has come: run, and schedule tomorrow's run before
+            # starting, so the run's duration doesn't shift the next
+            task.next_run = datetime.now(tz=timezone.utc) - timedelta(
+                minutes=1)
+            def check_next_run():
+                assert task.next_run == next_time(time(3, 30))
+            run.side_effect = check_next_run
+            task.check_archive_time()
+            assert run.call_count == 1
+            task.check_archive_time()
+            assert run.call_count == 1
+    finally:
+        task.close()

@@ -42,8 +42,8 @@ import stat
 import signal
 import socket
 import logging
-from time import monotonic
-from datetime import datetime, timezone
+from time import monotonic, sleep
+from datetime import datetime, time, timezone
 
 from .. import (
     __version__,
@@ -53,6 +53,9 @@ from .. import (
     protocols,
     info,
 )
+from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
+
 from ..archive import ARCHIVE_MIN_FREE, UNARCHIVE_MIN_FREE
 from ..systemd import get_systemd
 from ..tasks import TaskQuit
@@ -71,6 +74,17 @@ from .lumberjack import Lumberjack
 
 
 UTC = timezone.utc
+
+
+def time_of_day(s):
+    """
+    Parse *s*, a time of day as "HH:MM", for ``--archive-at``.
+    """
+    try:
+        hours, minutes = s.split(':')
+        return time(int(hours), int(minutes))
+    except ValueError:
+        raise ValueError('invalid time of day %r (expected HH:MM)' % s)
 
 
 class PiWheelsMaster:
@@ -97,6 +111,10 @@ class PiWheelsMaster:
         # while waiting for its tasks to stop; after this, a task which still
         # hasn't stopped is presumed stuck
         self.stop_timeout = 15 * 60
+        # Seconds between attempts to connect to the database at start-up,
+        # and between warnings that it's still unavailable
+        self.db_wait_retry = 10
+        self.db_wait_log = 10 * 60
 
     @staticmethod
     def configure_parser():
@@ -145,6 +163,11 @@ write access to the output directory.
             '--archive-delay', metavar='HOURS', type=float, default=None,
             help="The number of hours after the master starts before the "
             "first automatic archive run (default: --archive-interval)")
+        parser.add_argument(
+            '--archive-at', metavar='HH:MM', type=time_of_day, default=None,
+            help="Run the automatic archive run at this time (UTC) each "
+            "day instead, whenever the master was started; overrides "
+            "--archive-interval and --archive-delay")
         parser.add_argument(
             '--archive-timeout', metavar='MINUTES', type=float, default=10,
             help="Cancel the archive run's candidate queries if they take "
@@ -231,12 +254,47 @@ write access to the output directory.
             "collator task (default: %(default)s)")
         return parser
 
+    def wait_for_database(self, config, systemd):
+        """
+        Wait until the database accepts connections. The tasks can't start
+        without it, so starting the master during a database outage would
+        otherwise fail, and systemd would restart it over and over (filling
+        the journal with tracebacks) until the database came back. Waiting
+        keeps the start-up pending (extending systemd's start timeout) and
+        logs a warning every :attr:`db_wait_log` seconds.
+        """
+        last_logged = None
+        while True:
+            engine = create_engine(config.dsn)
+            try:
+                engine.connect().close()
+            except OperationalError as exc:
+                if last_logged is None or (
+                        monotonic() - last_logged >= self.db_wait_log):
+                    last_logged = monotonic()
+                    self.logger.warning(
+                        'waiting for the database: %s',
+                        str(exc.orig).strip().splitlines()[0])
+                systemd.notify('STATUS=Waiting for the database')
+                systemd.extend_timeout(int(self.db_wait_retry * 3))
+                sleep(self.db_wait_retry)
+            else:
+                if last_logged is not None:
+                    self.logger.warning('the database is available')
+                    systemd.notify('STATUS=')
+                return
+            finally:
+                engine.dispose()
+
     def __call__(self, args=None):
         sys.excepthook = terminal.error_handler
         parser = self.configure_parser()
         config = parser.parse_args(args)
         if config.archive_delay is not None and config.archive_delay < 0:
             parser.error('--archive-delay must not be negative')
+        if config.archive_at is not None and config.archive_delay is not None:
+            parser.error('--archive-at and --archive-delay are mutually '
+                         'exclusive')
         if config.unarchive_threshold < config.archive_threshold:
             # Otherwise a build with downloads between the two would be both
             # archived and unarchived, moving its files on every run
@@ -260,6 +318,8 @@ write access to the output directory.
         if config.dev_mode:
             self.logger.warning('Starting in development mode; DO NOT use '
                                 'this in production!')
+        systemd = get_systemd()
+        self.wait_for_database(config, systemd)
         ctx = transport.Context()
         self.control_queue = ctx.socket(
             transport.PULL, protocol=protocols.master_control,
@@ -317,7 +377,6 @@ write access to the output directory.
         self.logger.info('started all tasks')
         assert all(task.ready.wait(0) for task in self.tasks)
         self.logger.info('all tasks ready')
-        systemd = get_systemd()
         signal.signal(signal.SIGTERM, sig_term)
         try:
             systemd.ready()
