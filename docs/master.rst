@@ -547,6 +547,34 @@ define a systemd unit for it:
     # systemctl enable piwheels-master
     # systemctl start piwheels-master
 
+The master's units (``piwheels-master``, ``piwheelsdb-tunnel`` and
+``piwheels-archive-mount``) send an alert when they fail, via the following
+template unit, if it's installed and configured with an address to POST the
+alert to (for example, an `ntfy`_ topic, which can notify your phone):
+
+.. literalinclude:: ../notify-failure@.service
+    :language: ini
+    :caption: /etc/systemd/system/notify-failure@.service
+
+.. code-block:: console
+
+    # cat > /etc/piwheels-notify.conf << EOF
+    NOTIFY_URL=https://ntfy.sh/<a-long-random-topic-name>
+    EOF
+    # chmod 600 /etc/piwheels-notify.conf
+    # systemctl daemon-reload
+    # systemctl start notify-failure@test.service
+
+The last command sends a test alert. Note that this only alerts when a unit
+ends up "failed"; a unit that's repeatedly restarted (e.g. while the database
+is unavailable) doesn't trigger it, and nor does the machine itself going
+down. For those, use an external heartbeat check as well, such as a cron job
+which pings a service like healthchecks.io while the master is active::
+
+    */5 * * * * systemctl is-active --quiet piwheels-master && curl -fsS -m 10 --retry 3 https://hc-ping.com/<uuid> >/dev/null
+
+.. _ntfy: https://ntfy.sh/
+
 
 Upgrades
 ========

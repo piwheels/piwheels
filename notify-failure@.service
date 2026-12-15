@@ -1,0 +1,30 @@
+# Sends an alert when another unit fails, for that unit's OnFailure= setting:
+#
+#   [Unit]
+#   OnFailure=notify-failure@%n.service
+#
+# The alert is POSTed to NOTIFY_URL, e.g. an ntfy.sh topic (use a long random
+# topic name, as anyone who knows it can read it), with an optional access
+# token in NOTIFY_TOKEN, both set in /etc/piwheels-notify.conf:
+#
+#   NOTIFY_URL=https://ntfy.sh/<your-random-topic>
+#   NOTIFY_TOKEN=
+#
+# Without NOTIFY_URL, nothing is sent. Note that OnFailure= only triggers when
+# a unit ends up "failed": not when Restart= restarts it, so a unit stuck in a
+# restart loop won't trigger it; an external heartbeat check catches that.
+
+[Unit]
+Description=Send an alert that %i failed
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/piwheels-notify.conf
+ExecStart=/bin/sh -c '\
+  [ -n "$$NOTIFY_URL" ] || exit 0; \
+  set -- -H "Title: %i failed on %H" -H "Priority: high" -H "Tags: warning"; \
+  [ -z "$$NOTIFY_TOKEN" ] || \
+    set -- "$$@" -H "Authorization: Bearer $$NOTIFY_TOKEN"; \
+  exec curl -fsS -m 10 --retry 3 "$$@" \
+    -d "%i entered the failed state on %H; see journalctl -u %i" \
+    "$$NOTIFY_URL"'
