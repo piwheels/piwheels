@@ -2,6 +2,8 @@
 Description=sshfs mount of the piwheels archive server
 Wants=network-online.target
 After=local-fs.target network-online.target
+# Alert (if /etc/piwheels-notify.conf is set up) when this unit fails
+OnFailure=notify-failure@%n.service
 
 [Service]
 User=piwheels

@@ -4,6 +4,8 @@ After=local-fs.target network.target piwheels-archive-mount.service
 # Wants, not Requires: the master must keep running (and building) if the
 # archive is unavailable; TheArchivist skips its runs while it's unmounted
 Wants=piwheels-archive-mount.service
+# Alert (if /etc/piwheels-notify.conf is set up) when this unit fails
+OnFailure=notify-failure@%n.service
 
 [Service]
 Type=notify
