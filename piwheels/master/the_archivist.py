@@ -34,7 +34,7 @@ Defines the :class:`TheArchivist` task; see class for more details.
 """
 
 import errno
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from itertools import groupby
 from operator import itemgetter
@@ -44,6 +44,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from .. import const, info, protocols, tasks, transport
 from ..archive import archive_mounted, copy_file, delete_file
 from .db import Database
+
+
+UTC = timezone.utc
 
 
 class TheArchivist(tasks.PauseableTask):
@@ -78,8 +81,11 @@ class TheArchivist(tasks.PauseableTask):
     :meth:`~piwheels.master.PiWheelsMaster.check_disk_space`.
 
     The first run happens ``--archive-delay`` hours after the master starts
-    (by default one ``--archive-interval``, not immediately), so restarting the master doesn't immediately add the
-    expensive candidate queries to the database's start-up load. Those
+    (by default one ``--archive-interval``, not immediately), so restarting
+    the master doesn't immediately add the expensive candidate queries to the
+    database's start-up load. Alternatively, ``--archive-at`` runs it at a
+    fixed time each day (UTC), whenever the master was started, so it can be
+    kept clear of other heavy database jobs (such as a nightly backup). Those
     queries are cancelled if they exceed ``--archive-timeout``. A database
     error abandons the current run without stopping the master; the next run
     reconnects.
@@ -103,12 +109,29 @@ class TheArchivist(tasks.PauseableTask):
         self.web_queue = self.socket(
             transport.REQ, protocol=reversed(protocols.the_scribe))
         self.web_queue.connect(config.web_queue)
-        interval = timedelta(hours=config.archive_interval)
-        if config.archive_delay is None:
-            delay = interval
+        self.archive_at = config.archive_at
+        if self.archive_at is None:
+            interval = timedelta(hours=config.archive_interval)
+            if config.archive_delay is None:
+                delay = interval
+            else:
+                delay = timedelta(hours=config.archive_delay)
+            self.every(
+                interval, self.do_archive_run, run_now=False, delay=delay)
         else:
-            delay = timedelta(hours=config.archive_delay)
-        self.every(interval, self.do_archive_run, run_now=False, delay=delay)
+            self.next_run = next_time(self.archive_at)
+            self.every(timedelta(minutes=1), self.check_archive_time)
+
+    def check_archive_time(self):
+        """
+        With ``--archive-at``, start an archive run once its time of day has
+        come. The next run is scheduled before this one starts, so however
+        long a run takes, runs stay at the same time each day.
+        """
+        if datetime.now(tz=UTC) >= self.next_run:
+            self.next_run = next_time(self.archive_at)
+            self.logger.info('next archive run at %s', self.next_run)
+            self.do_archive_run()
 
     def close(self):
         self.db.close()
@@ -251,3 +274,17 @@ class TheArchivist(tasks.PauseableTask):
         self.web_queue.recv_msg()
         for filename in moved:
             delete_file(src_simple, package, filename)
+
+
+def next_time(at, now=None):
+    """
+    Returns the next :class:`~datetime.datetime` (UTC) after *now* (default:
+    the current time) whose time of day is *at* (a :class:`~datetime.time`,
+    UTC).
+    """
+    if now is None:
+        now = datetime.now(tz=UTC)
+    result = datetime.combine(now.date(), at, tzinfo=UTC)
+    if result <= now:
+        result += timedelta(days=1)
+    return result

@@ -30,13 +30,15 @@
 from unittest import mock
 from threading import Thread
 from argparse import ArgumentError
+from datetime import time
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from conftest import find_message
 from piwheels import __version__, protocols, transport
 from piwheels.states import MasterStats
-from piwheels.master import main, const, PiWheelsMaster
+from piwheels.master import main, const, PiWheelsMaster, time_of_day
 
 
 @pytest.fixture()
@@ -119,6 +121,51 @@ def test_archive_thresholds_overlap():
     with pytest.raises(ArgumentError,
                        match='must not be less than --archive-threshold'):
         main(['--archive-threshold', '30', '--unarchive-threshold', '20'])
+
+
+def test_archive_at_and_delay():
+    with pytest.raises(ArgumentError, match='mutually exclusive'):
+        main(['--archive-at', '03:30', '--archive-delay', '1'])
+
+
+def test_time_of_day():
+    assert time_of_day('03:30') == time(3, 30)
+    assert time_of_day('23:05') == time(23, 5)
+    for s in ('3', '25:00', '03:60', 'foo', '03:30:00'):
+        with pytest.raises(ValueError):
+            time_of_day(s)
+
+
+def test_wait_for_database(master_config, mock_systemd, caplog):
+    # The master waits (keeping systemd's start-up timeout extended) until
+    # the database accepts connections, rather than failing to start
+    master = PiWheelsMaster()
+    master.db_wait_retry = 0.01
+    master.db_wait_log = 3600
+    error = OperationalError('connect', {}, Exception('connection refused'))
+    engine = mock.Mock()
+    engine.connect.side_effect = [error, error, error, mock.Mock()]
+    with mock.patch('piwheels.master.create_engine', return_value=engine), \
+            mock.patch('piwheels.master.sleep') as sleep:
+        master.wait_for_database(master_config, mock_systemd)
+    assert engine.connect.call_count == 4
+    assert sleep.call_count == 3
+    assert mock_systemd.extend_timeout.call_count == 3
+    # Warned once (not on every attempt), and again once it's back
+    assert [r.getMessage() for r in caplog.records
+            if 'database' in r.getMessage()] == [
+        'waiting for the database: connection refused',
+        'the database is available',
+    ]
+
+
+def test_wait_for_database_available(db, master_config, mock_systemd,
+                                    caplog):
+    master = PiWheelsMaster()
+    with mock.patch('piwheels.master.sleep') as sleep:
+        master.wait_for_database(master_config, mock_systemd)
+    assert not sleep.called
+    assert not [r for r in caplog.records if 'database' in r.getMessage()]
 
 
 def test_archive_delay_negative():

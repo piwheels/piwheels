@@ -102,9 +102,11 @@ Safeguards
 * The first run happens :option:`piw-master --archive-delay` hours after the
   master starts (by default one :option:`piw-master --archive-interval`)
   rather than immediately, so a restart doesn't add the expensive candidate
-  queries to the database's start-up load. Those queries
-  are cancelled if they exceed :option:`piw-master --archive-timeout`
-  minutes.
+  queries to the database's start-up load. Alternatively,
+  :option:`piw-master --archive-at` runs it at a fixed time each day (UTC),
+  so it can be kept clear of other heavy database jobs such as a nightly
+  backup. The candidate queries are cancelled if they exceed
+  :option:`piw-master --archive-timeout` minutes.
 * A database error abandons the current run without stopping the master;
   the next run reconnects.
 * Files are copied under a temporary name and renamed into place, so a

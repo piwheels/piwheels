@@ -43,13 +43,24 @@ def dt(s):
 
 
 @pytest.fixture()
-def mock_events(request):
+def mock_description(request):
+    # Descriptions not given by the events are looked up by CloudGazer
+    with mock.patch(
+            'piwheels.master.cloud_gazer.pypi_package_description') as desc:
+        desc.return_value = None
+        yield desc
+
+
+@pytest.fixture()
+def mock_events(request, mock_description):
     with mock.patch('piwheels.master.cloud_gazer.PyPIEvents') as pypi_events:
         pypi_events().serial = 0
+        pypi_events().last_serial = None
         source = []
         def events_iter():
             for index, event in enumerate(source, start=pypi_events().serial + 1):
                 pypi_events().serial = index
+                pypi_events().last_serial = index
                 yield event
         pypi_events().__iter__.side_effect = events_iter
         yield source
@@ -626,3 +637,100 @@ def test_yank_unyank_ver(mock_events, db_queue, web_queue, task):
     web_queue.check()
     assert task.packages == {"foo"}
     assert task.serial == 5
+
+
+def test_description_looked_up_for_new_version(
+        mock_events, mock_description, db_queue, web_queue, task):
+    # Events don't carry descriptions (they're only looked up when needed)
+    mock_description.return_value = 'looked up'
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 0)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '0.1', dt('2018-07-11 16:43:08'), 'source', None),
+        ('foo', '0.2', dt('2018-07-11 16:43:09'), 'source', None),
+    ]
+    # event 1: an existing version; no need for the description
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:08')])
+    db_queue.send('OK', None)
+    db_queue.expect('NEWVER', ['foo', '0.1', dt('2018-07-11 16:43:08'), ''])
+    db_queue.send('OK', False)
+    db_queue.expect('GETSKIP', ['foo', '0.1'])
+    db_queue.send('OK', '')
+    web_queue.expect('BOTH', 'foo')
+    web_queue.send('DONE')
+    # event 2: a new version; the description is looked up
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:09')])
+    db_queue.send('OK', None)
+    db_queue.expect('NEWVER', ['foo', '0.2', dt('2018-07-11 16:43:09'), ''])
+    db_queue.send('OK', True)
+    db_queue.expect('SETDESC', ['foo', 'looked up'])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'foo')
+    web_queue.send('DONE')
+    db_queue.expect('SETPYPI', 2)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    mock_description.assert_called_once_with('foo', pypi_url=mock.ANY)
+
+
+def test_quit_between_events(mock_events, db_queue, web_queue, task):
+    # Asked to quit part way through a batch, the task stops after the
+    # current event, recording the serial it reached
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 0)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:08'), 'create', 'some description'),
+        ('foo', None, dt('2018-07-11 16:43:09'), 'create', 'some description'),
+        ('foo', None, dt('2018-07-11 16:43:10'), 'create', 'some description'),
+    ]
+    real_handle = task.handle_event
+    def handle_event(*args):
+        real_handle(*args)
+        task.quitting = True
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:08')])
+    db_queue.send('OK', None)
+    # Event 1 (serial 1) was processed, so reading resumes at serial 2
+    db_queue.expect('SETPYPI', 2)
+    db_queue.send('OK', None)
+    with mock.patch.object(task, 'handle_event', side_effect=handle_event):
+        task.read_pypi()
+    db_queue.check()
+    assert task.serial == 2
+
+
+def test_save_serial_during_batch(mock_events, db_queue, web_queue, task):
+    # The serial reached is recorded periodically during a batch, not only
+    # at the end, so a master killed part way through doesn't start again
+    # from the beginning of the batch
+    task.save_interval = 0
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 0)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:08'), 'create', 'some description'),
+        ('foo', None, dt('2018-07-11 16:43:09'), 'create', 'some description'),
+    ]
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:08')])
+    db_queue.send('OK', None)
+    db_queue.expect('SETPYPI', 2)
+    db_queue.send('OK', None)
+    db_queue.expect('NEWPKGNAME', ['foo', 'foo', dt('2018-07-11 16:43:09')])
+    db_queue.send('OK', None)
+    db_queue.expect('SETPYPI', 3)
+    db_queue.send('OK', None)
+    task.read_pypi()
+    db_queue.check()
+    assert task.serial == 3

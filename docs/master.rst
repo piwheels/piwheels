@@ -19,7 +19,7 @@ Synopsis
     piw-master [-h] [--version] [-c FILE] [-q] [-v] [-l FILE] [-d DSN]
                     [-o PATH] [--archive-dir PATH] [--archive-threshold N]
                     [--unarchive-threshold N] [--archive-interval HOURS]
-                    [--archive-delay HOURS]
+                    [--archive-delay HOURS] [--archive-at HH:MM]
                     [--archive-timeout MINUTES] [--archive-min-free GB] [--unarchive-min-free GB]
                     [--low-disk GB] [--low-disk-resume GB] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
                     [--pypi-simple URL] [--pypi-json URL] [--status-queue ADDR]
@@ -104,6 +104,14 @@ Description
     archive run (default: :option:`--archive-interval`). The default avoids
     adding the archive run's expensive queries to the database's load just
     after a restart; ``0`` runs it as soon as the master starts
+
+.. option:: --archive-at HH:MM
+
+    Run the automatic archive run at this time (UTC) each day instead,
+    whenever the master was started (default: not set). This keeps the run
+    clear of other heavy database jobs, such as a nightly backup or the
+    hourly search index update. It overrides :option:`--archive-interval`,
+    and can't be combined with :option:`--archive-delay`
 
 .. option:: --archive-timeout MINUTES
 
