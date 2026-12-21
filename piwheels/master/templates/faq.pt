@@ -390,7 +390,7 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
 
       <h5>I'm a package maintainer. How can I request rebuild or removal of a wheel from piwheels?</h5>
       <div>
-        <p>Please contact us by <a href="ben@piwheels.org">email</a> or open an issue on our package
+        <p>Please contact us by <a href="mailto:ben@bennuttall.com">email</a> or open an issue on our package
         issue tracker on GitHub (see the question on <a href="#issues">package issues</a>) and we'll
         endeavour to remove it as soon as we can. In cases where it's not obvious that the requester
         owns the package to be removed, we may require further evidence that you are authorized to
@@ -620,7 +620,7 @@ pip3 install tensorflow-1.14.0-cp37-none-linux_armv7l.whl</pre>
 
       <h5>How do I contact the piwheels team?</h5>
       <div>
-        <p>Please send an email to <a href="mailto:ben@piwheels.org">ben@piwheels.org</a>.</p>
+        <p>Please send an email to <a href="mailto:ben@bennuttall.com">ben@bennuttall.com</a>.</p>
       </div>
 
       <h5>I have another question</h5>
