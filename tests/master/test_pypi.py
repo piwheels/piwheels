@@ -485,6 +485,16 @@ def test_pypi_quarantine_package(mock_buffer, mock_json_server):
     ]
 
 
+def test_pypi_unquarantine_package(mock_buffer, mock_json_server):
+    mock_buffer[:] = [
+        ('foo', None, 1531327388, 'project quarantine cleared', 0),
+    ]
+    events = PyPIEvents()
+    assert list(events) == [
+        ('foo', None,  dt('2018-07-11 16:43:08'), 'unquarantine', None),
+    ]
+
+
 def test_pypi_ignores_unknown_actions(mock_buffer, mock_json_server):
     mock_buffer[:] = [
         ('foo', None, 1531327388, 'some action PyPI added later', 0),

@@ -89,9 +89,12 @@ It does this via :ref:`the-oracle`.
 When PyPI's admins quarantine a project, usually because it's malicious, this
 task marks the package as skipped with the reason "quarantined on PyPI", and
 asks :ref:`slave-driver` to cancel any queued or running builds of it. It
-doesn't remove the package's files: use :doc:`remove` for that. PyPI can later
-release a project from quarantine, but the skip isn't lifted automatically:
-use :doc:`add` with ``--unskip`` once you're happy the package is safe.
+doesn't remove the package's files: use :doc:`remove` for that. A package that
+is already skipped keeps its existing reason.
+
+When PyPI clears a project's quarantine, the skip is lifted if its reason is
+still "quarantined on PyPI". A skip with any other reason, such as one set with
+:doc:`remove`, is left in place.
 
 
 .. _the-oracle:

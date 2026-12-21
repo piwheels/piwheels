@@ -390,6 +390,7 @@ the_oracle = Protocol(recv={
     'PROJDATA':    str,                        # package
     'VERFILES':    ExactSequence([str, str]),  # package, version
     'GETSKIP':     ExactSequence([str, str]),  # package, version
+    'GETPKGSKIP':  str,                        # package
     'PKGEXISTS':   str,                        # package
     'PKGDELETED':  str,                        # package
     'VEREXISTS':   ExactSequence([str, str]),  # package, version

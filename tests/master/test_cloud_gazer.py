@@ -565,6 +565,8 @@ def test_quarantine_pkg(mock_events, db_queue, web_queue, skip_queue, task):
     mock_events[:] = [
         ('foo', None, dt('2018-07-11 16:43:11'), 'quarantine', None),
     ]
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('SKIPPKG', ['foo', 'quarantined on PyPI'])
     db_queue.send('OK', None)
     web_queue.expect('BOTH', 'foo')
@@ -603,6 +605,8 @@ def test_quarantine_new_pkg(mock_events, db_queue, web_queue, skip_queue,
     web_queue.send('DONE')
     db_queue.expect('NEWPKGNAME', ['bar', 'bar', dt('2018-07-11 16:43:07')])
     db_queue.send('OK', None)
+    db_queue.expect('GETPKGSKIP', 'bar')
+    db_queue.send('OK', '')
     db_queue.expect('SKIPPKG', ['bar', 'quarantined on PyPI'])
     db_queue.send('OK', None)
     web_queue.expect('BOTH', 'bar')
@@ -636,6 +640,95 @@ def test_quarantine_unknown_pkg(mock_events, db_queue, web_queue, skip_queue,
     db_queue.check()
     web_queue.check()
     skip_queue.check()
+    assert task.packages == {"foo"}
+    assert task.serial == 4
+
+
+def test_quarantine_skipped_pkg(mock_events, db_queue, web_queue, skip_queue,
+                                task):
+    # A package the maintainers have already skipped keeps its reason
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', 'malicious')
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    assert task.serial == 4
+
+
+def test_unquarantine_pkg(mock_events, db_queue, web_queue, task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:11'), 'unquarantine', None),
+    ]
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', 'quarantined on PyPI')
+    db_queue.expect('SKIPPKG', ['foo', ''])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'foo')
+    web_queue.send('DONE')
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    assert task.serial == 4
+
+
+@pytest.mark.parametrize('skip', ['', 'malicious'])
+def test_unquarantine_pkg_other_skip(mock_events, db_queue, web_queue, task,
+                                     skip):
+    # Skips not set by the quarantine (or no skip at all) are left alone
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:11'), 'unquarantine', None),
+    ]
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', skip)
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    assert task.serial == 4
+
+
+def test_unquarantine_unknown_pkg(mock_events, db_queue, web_queue, task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('bar', None, dt('2018-07-11 16:43:11'), 'unquarantine', None),
+    ]
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
     assert task.packages == {"foo"}
     assert task.serial == 4
 
