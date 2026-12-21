@@ -555,6 +555,91 @@ def test_enable_ver(mock_events, db_queue, web_queue, task):
     assert task.serial == 5
 
 
+def test_quarantine_pkg(mock_events, db_queue, web_queue, skip_queue, task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', None, dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('SKIPPKG', ['foo', 'quarantined on PyPI'])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'foo')
+    web_queue.send('DONE')
+    skip_queue.expect('DELPKG', 'foo')
+    skip_queue.send('OK')
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    # The package and its files are left alone, just skipped
+    assert task.packages == {"foo"}
+    assert task.serial == 4
+
+
+def test_quarantine_new_pkg(mock_events, db_queue, web_queue, skip_queue,
+                            task):
+    # A package created and quarantined in the same batch of events
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('bar', None, dt('2018-07-11 16:43:07'), 'create', 'some description'),
+        ('bar', None, dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('NEWPKG', ['bar', '', 'some description'])
+    db_queue.send('OK', True)
+    db_queue.expect('NEWPKGNAME', ['bar', 'bar', dt('2018-07-11 16:43:07')])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'bar')
+    web_queue.send('DONE')
+    db_queue.expect('NEWPKGNAME', ['bar', 'bar', dt('2018-07-11 16:43:07')])
+    db_queue.send('OK', None)
+    db_queue.expect('SKIPPKG', ['bar', 'quarantined on PyPI'])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'bar')
+    web_queue.send('DONE')
+    skip_queue.expect('DELPKG', 'bar')
+    skip_queue.send('OK')
+    db_queue.expect('SETPYPI', 5)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    assert task.packages == {"foo", "bar"}
+    assert task.serial == 5
+
+
+def test_quarantine_unknown_pkg(mock_events, db_queue, web_queue, skip_queue,
+                                task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('bar', None, dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    assert task.packages == {"foo"}
+    assert task.serial == 4
+
+
 def test_yank_ver(mock_events, db_queue, web_queue, task):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {"foo"})

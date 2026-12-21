@@ -475,6 +475,24 @@ def test_pypi_unyank_version(mock_buffer, mock_json_server):
     ]
 
 
+def test_pypi_quarantine_package(mock_buffer, mock_json_server):
+    mock_buffer[:] = [
+        ('foo', None, 1531327388, 'project quarantined', 0),
+    ]
+    events = PyPIEvents()
+    assert list(events) == [
+        ('foo', None,  dt('2018-07-11 16:43:08'), 'quarantine', None),
+    ]
+
+
+def test_pypi_ignores_unknown_actions(mock_buffer, mock_json_server):
+    mock_buffer[:] = [
+        ('foo', None, 1531327388, 'some action PyPI added later', 0),
+    ]
+    events = PyPIEvents()
+    assert list(events) == []
+
+
 def test_pypi_backoff(mock_buffer, mock_json_server):
     mock_buffer[:] = [
         ('foo', '0.1', 1531327388, 'create', 0),

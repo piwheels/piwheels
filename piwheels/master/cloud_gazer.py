@@ -56,8 +56,15 @@ class CloudGazer(tasks.PauseableTask):
     every :attr:`save_interval` seconds as well as at the end of each batch.
     Project descriptions are only looked up when a package or version is new
     to the database, rather than for every event.
+
+    When PyPI's admins quarantine a project (usually because it's malicious)
+    the package is marked skipped with :attr:`quarantine_reason`, and any
+    queued or running builds of it are cancelled. Its existing files are left
+    alone, for the maintainers to deal with. The skip isn't lifted if PyPI
+    later releases the project; that's left for the maintainers too.
     """
     name = 'master.cloud_gazer'
+    quarantine_reason = 'quarantined on PyPI'
 
     def __init__(self, config):
         super().__init__(config)
@@ -157,7 +164,9 @@ class CloudGazer(tasks.PauseableTask):
             self.logger.warning(
                 'ignoring version with silly length: %s %s', package, version)
             return
-        if action == 'remove':
+        if action == 'quarantine':
+            self.quarantine_package(package)
+        elif action == 'remove':
             if version is None:
                 self.logger.info('marking package %s for deletion', package)
                 self.db.skip_package(package, 'deleted')
@@ -226,3 +235,20 @@ class CloudGazer(tasks.PauseableTask):
                     update = 'PROJECT'
                 self.web_queue.send_msg(update, package)
                 self.web_queue.recv_msg()
+
+    def quarantine_package(self, package):
+        """
+        Mark *package*, which PyPI has quarantined, as skipped, and cancel any
+        queued or running builds of it.
+        """
+        if package not in self.packages:
+            self.logger.info(
+                'ignoring quarantine of unknown package %s', package)
+            return
+        self.logger.warning(
+            'package %s quarantined on PyPI; marking it skipped', package)
+        self.db.skip_package(package, self.quarantine_reason)
+        self.web_queue.send_msg('BOTH', package)
+        self.skip_queue.send_msg('DELPKG', package)
+        self.web_queue.recv_msg()
+        self.skip_queue.recv_msg()

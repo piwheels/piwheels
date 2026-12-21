@@ -250,8 +250,10 @@ class PyPIEvents:
     """
     When treated as an iterator, this class yields (package, version, timestamp,
     action) tuples indicating new packages or package versions registered on
-    PyPI where action is one of 'create', 'source', 'remove', 'yank' or
-    'unyank'. A small attempt is made to avoid duplicate reports, but we don't
+    PyPI where action is one of 'create', 'source', 'remove', 'yank',
+    'unyank' or 'quarantine' (the whole project was quarantined by PyPI's
+    admins, usually because it's malicious; version is always :data:`None`
+    for these). A small attempt is made to avoid duplicate reports, but we don't
     attempt to avoid reporting stuff already in the database (it's simpler to
     just start from the beginning of PyPI's log and work through it).
 
@@ -285,6 +287,7 @@ class PyPIEvents:
     remove_re = re.compile(r'^remove(?: (?:project|release))?$')
     yank_re = re.compile(r'^yank release$')
     unyank_re = re.compile(r'^unyank release$')
+    quarantine_re = re.compile(r'^project quarantined$')
 
     def __init__(self, *, pypi_xmlrpc='https://pypi.org/pypi',
                  pypi_json='https://pypi.org/pypi',
@@ -377,6 +380,8 @@ class PyPIEvents:
                         yield (package, version, timestamp, 'yank', None)
                     elif self.unyank_re.search(action) is not None:
                         yield (package, version, timestamp, 'unyank', None)
+                    elif self.quarantine_re.search(action) is not None:
+                        yield (package, None, timestamp, 'quarantine', None)
             else:
                 # If the read is empty we've reached the end of the event log
                 # or an error has occurred; make sure we don't bother PyPI for
