@@ -1,6 +1,8 @@
 [Unit]
 Description=A secure tunnel for the piwheelsdb connection
 After=local-fs.target network.target
+# Alert (if /etc/piwheels-notify.conf is set up) when this unit fails
+OnFailure=notify-failure@%n.service
 
 [Service]
 User=piwheels
