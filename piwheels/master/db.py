@@ -707,6 +707,17 @@ class Database:
                             wheel['pip_dependencies'])
                 return data
 
+    @rpc('GETPKGSKIP')
+    def get_package_skip(self, package):
+        """
+        Returns the reason for skipping *package*.
+        """
+        with self._conn.begin():
+            return self._conn.scalar(
+                select([self._packages.c.skip]).
+                where(self._packages.c.package == package)
+            )
+
     @rpc('GETSKIP')
     def get_version_skip(self, package, version):
         """

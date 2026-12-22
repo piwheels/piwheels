@@ -372,6 +372,13 @@ def test_get_version_files(db_intf, with_files):
     }
 
 
+def test_get_package_skip(db_intf, with_package):
+    assert db_intf.get_package_skip('foo') == ''
+    db_intf.skip_package('foo', 'quarantined on PyPI')
+    assert db_intf.get_package_skip('foo') == 'quarantined on PyPI'
+    assert db_intf.get_package_skip('bar') is None
+
+
 def test_get_version_skip(db_intf, with_package_version):
     assert db_intf.get_version_skip('foo', '0.1') == ''
 

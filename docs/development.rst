@@ -86,6 +86,17 @@ This task is the "front" of the system. It follows PyPI's event log for new
 package and version registrations, and writes those entries to the database.
 It does this via :ref:`the-oracle`.
 
+When PyPI's admins quarantine a project or a single release, usually because
+it's malicious, this task marks the package or version as skipped with the
+reason "quarantined on PyPI", asks :ref:`slave-driver` to cancel any queued or
+running builds of it, and deletes its builds and files (as ``piw-remove
+--builds`` would). A package or version that is already skipped keeps its
+existing reason, but its builds are still deleted.
+
+When PyPI clears a quarantine, the skip is lifted if its reason is still
+"quarantined on PyPI", and the package or version is then rebuilt. A skip with
+any other reason, such as one set with :doc:`remove`, is left in place.
+
 
 .. _the-oracle:
 

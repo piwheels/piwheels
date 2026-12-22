@@ -68,6 +68,11 @@ VALID_TAG_REGEX = r'^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$'
 # VALID_TAG_REGEX, this is used in both Python and PostgreSQL
 VALID_ABI_REGEX = r'^(none|abi3|cp[0-9]+[dmtu]*)$'
 
+# The skip reason given to packages and versions that PyPI has quarantined.
+# CloudGazer only lifts a skip with exactly this reason when PyPI clears the
+# quarantine, and TheScribe shows a quarantine notice on the project page
+QUARANTINE_REASON = 'quarantined on PyPI'
+
 # NOTE: The following queues are *not* configurable and should always be an
 # inproc queue
 INT_STATUS_QUEUE = 'inproc://status'

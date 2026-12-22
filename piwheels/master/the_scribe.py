@@ -367,6 +367,15 @@ class TheScribe(tasks.PauseableTask):
             for version, vers_data in sorted(
                 data['releases'].items(), key=itemgetter(0), reverse=True)
         }
+        # Flag a project, or individual releases, quarantined by PyPI (see
+        # CloudGazer) so the pages can say so. A release's skip falls back to
+        # its package's, but a version with its own skip (e.g. "binary only")
+        # still counts as quarantined if the whole project is
+        data['quarantined'] = (
+            self.db.get_package_skip(package) == const.QUARANTINE_REASON)
+        for vers_data in data['releases'].values():
+            vers_data['quarantined'] = data['quarantined'] or (
+                vers_data['skip'] == const.QUARANTINE_REASON)
 
         if both:
             self.write_package_index(package, data)
@@ -536,6 +545,7 @@ class TheScribe(tasks.PauseableTask):
                     page='project',
                     package=package,
                     releases=data['releases'],
+                    quarantined=data['quarantined'],
                     apt_dependencies=apt_dependencies,
                     pip_dependencies=pip_dependencies,
                     format_size=format_size,
@@ -607,12 +617,14 @@ class TheScribe(tasks.PauseableTask):
             'summary': data['description'],
             'pypi_url': 'https://pypi.org/project/{}'.format(package),
             'piwheels_url': 'https://www.piwheels.org/project/{}'.format(package),
+            'quarantined': data['quarantined'],
             'releases': {
                 version.original: {
                     'released': vers_data['released'].strftime('%Y-%m-%d %H:%M:%S'),
                     'prerelease': version.is_prerelease,
                     'yanked': vers_data['yanked'],
                     'skip_reason': vers_data['skip'],
+                    'quarantined': vers_data['quarantined'],
                     'files': {
                         filename: {
                             'file_url': _make_file_url(package, filename, file_data['location']),
