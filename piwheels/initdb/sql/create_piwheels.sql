@@ -69,7 +69,9 @@ GRANT SELECT ON package_names TO {username};
 -- The "versions" table defines all versions of packages *with files* on PyPI;
 -- note that versions without released files (a common occurrence) are
 -- excluded. Like the "packages" table, the "skip" column can be set to a
--- non-empty string indicating why a version should not be built.
+-- non-empty string indicating why a version should not be built. If a version
+-- was "binary only" until a source distribution was added to it, the
+-- "source_added" column records when that was noticed (it's NULL otherwise).
 -------------------------------------------------------------------------------
 
 CREATE TABLE versions (
@@ -78,6 +80,7 @@ CREATE TABLE versions (
     released TIMESTAMP DEFAULT '1970-01-01 00:00:00' NOT NULL,
     skip     VARCHAR(100) DEFAULT '' NOT NULL,
     yanked   BOOLEAN DEFAULT false NOT NULL,
+    source_added TIMESTAMP DEFAULT NULL,
 
     CONSTRAINT versions_pk PRIMARY KEY (package, version),
     CONSTRAINT versions_package_fk FOREIGN KEY (package)
@@ -899,6 +902,8 @@ GRANT EXECUTE ON FUNCTION skip_package(TEXT, TEXT) TO {username};
 -- skip_package_version(package, version, reason)
 -------------------------------------------------------------------------------
 -- Sets the "skip" field on the specified row in "versions" to the given value.
+-- If this enables a "binary only" version, "source_added" is set too, so that
+-- get_build_queue can delay building it.
 -------------------------------------------------------------------------------
 
 CREATE FUNCTION skip_package_version(pkg TEXT, ver TEXT, reason TEXT)
@@ -908,7 +913,13 @@ CREATE FUNCTION skip_package_version(pkg TEXT, ver TEXT, reason TEXT)
     SECURITY DEFINER
     SET search_path = public, pg_temp
 AS $sql$
-    UPDATE versions SET skip = reason
+    UPDATE versions SET
+        skip = reason,
+        source_added = CASE
+            WHEN skip = 'binary only' AND reason = ''
+                THEN CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+            ELSE source_added
+        END
     WHERE package = pkg AND version = ver;
 $sql$;
 
@@ -1686,8 +1697,9 @@ GRANT EXECUTE ON FUNCTION get_versions_deleted(TEXT) TO {username};
 -- Returns the build-queue, with the specified *lim* of versions per ABI,
 -- ordered by ABI, then position in the queue. Packages whose earliest version
 -- was released less than *new_project_delay* ago are held back, as are versions
--- released less than *new_release_delay* ago, to give PyPI time to quarantine
--- malicious projects and releases before we run their code.
+-- released (or given a source distribution, if they were binary only) less than
+-- *new_release_delay* ago, to give PyPI time to quarantine malicious projects
+-- and releases before we run their code.
 -------------------------------------------------------------------------------
 
 CREATE FUNCTION get_build_queue(
@@ -1712,7 +1724,8 @@ AS $sql$
             ON r.package = q.package
             AND r.version = q.version
     WHERE q.position <= lim
-    AND r.released <=
+    -- GREATEST ignores NULLs
+    AND GREATEST(r.released, r.source_added) <=
         CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - new_release_delay
     AND EXISTS (
         SELECT 1

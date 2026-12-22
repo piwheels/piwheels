@@ -153,8 +153,9 @@ Description
 
     Don't build any release until this many hours after it was released
     (default: ``6``). This gives PyPI time to quarantine malicious releases
-    of existing projects, e.g. from a hijacked account. ``0`` disables the
-    delay
+    of existing projects, e.g. from a hijacked account. If a release only had
+    binary distributions until a source distribution was added, the delay
+    counts from when that was noticed. ``0`` disables the delay
 
 .. option:: --dev-mode
 

@@ -601,7 +601,8 @@ class Database:
         package version tuples which currently need building for that ABI.
         Packages whose earliest version was released less than
         *new_project_delay* (a :class:`~datetime.timedelta`) ago are left out,
-        as are versions released less than *new_release_delay* ago.
+        as are versions released (or given a source distribution, if they were
+        binary only) less than *new_release_delay* ago.
         """
         with self._conn.begin():
             return {
