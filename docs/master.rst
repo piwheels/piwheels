@@ -21,7 +21,9 @@ Synopsis
                     [--unarchive-threshold N] [--archive-interval HOURS]
                     [--archive-delay HOURS] [--archive-at HH:MM]
                     [--archive-timeout MINUTES] [--archive-min-free GB] [--unarchive-min-free GB]
-                    [--low-disk GB] [--low-disk-resume GB] [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
+                    [--low-disk GB] [--low-disk-resume GB]
+                    [--new-project-delay HOURS] [--new-release-delay HOURS]
+                    [--dev-mode] [--debug TASK] [--pypi-xmlrpc URL]
                     [--pypi-simple URL] [--pypi-json URL] [--status-queue ADDR]
                     [--control-queue ADDR] [--import-queue ADDR]
                     [--log-queue ADDR] [--slave-queue ADDR] [--file-queue ADDR]
@@ -138,6 +140,21 @@ Description
 
     Resume building once the output path has at least this much free space
     again (default: ``5``)
+
+.. option:: --new-project-delay HOURS
+
+    Don't build a project until this many hours after its first release
+    (default: ``48``). This gives PyPI time to quarantine malicious projects
+    before their code is run on the build slaves. New releases of projects
+    older than this are only subject to :option:`--new-release-delay`. ``0``
+    disables the delay
+
+.. option:: --new-release-delay HOURS
+
+    Don't build any release until this many hours after it was released
+    (default: ``6``). This gives PyPI time to quarantine malicious releases
+    of existing projects, e.g. from a hijacked account. ``0`` disables the
+    delay
 
 .. option:: --dev-mode
 

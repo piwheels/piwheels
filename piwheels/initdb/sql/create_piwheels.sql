@@ -20,7 +20,7 @@ CREATE TABLE configuration (
     CONSTRAINT config_pk PRIMARY KEY (id)
 );
 
-INSERT INTO configuration(id, version) VALUES (1, '0.32');
+INSERT INTO configuration(id, version) VALUES (1, '0.33');
 GRANT SELECT ON configuration TO {username};
 
 -- packages
@@ -1681,13 +1681,20 @@ $sql$;
 REVOKE ALL ON FUNCTION get_versions_deleted(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION get_versions_deleted(TEXT) TO {username};
 
--- get_build_queue()
+-- get_build_queue(lim, new_project_delay, new_release_delay)
 -------------------------------------------------------------------------------
 -- Returns the build-queue, with the specified *lim* of versions per ABI,
--- ordered by ABI, then position in the queue.
+-- ordered by ABI, then position in the queue. Packages whose earliest version
+-- was released less than *new_project_delay* ago are held back, as are versions
+-- released less than *new_release_delay* ago, to give PyPI time to quarantine
+-- malicious projects and releases before we run their code.
 -------------------------------------------------------------------------------
 
-CREATE FUNCTION get_build_queue(lim INTEGER)
+CREATE FUNCTION get_build_queue(
+    lim INTEGER,
+    new_project_delay INTERVAL,
+    new_release_delay INTERVAL
+)
     RETURNS TABLE(
         abi_tag builds_pending.abi_tag%TYPE,
         package builds_pending.package%TYPE,
@@ -1698,14 +1705,27 @@ CREATE FUNCTION get_build_queue(lim INTEGER)
     SECURITY DEFINER
     SET search_path = public, pg_temp
 AS $sql$
-    SELECT abi_tag, package, version
-    FROM builds_pending
-    WHERE position <= lim
-    ORDER BY abi_tag, position;
+    SELECT q.abi_tag, q.package, q.version
+    FROM
+        builds_pending AS q
+        JOIN versions AS r
+            ON r.package = q.package
+            AND r.version = q.version
+    WHERE q.position <= lim
+    AND r.released <=
+        CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - new_release_delay
+    AND EXISTS (
+        SELECT 1
+        FROM versions AS v
+        WHERE v.package = q.package
+        AND v.released <=
+            CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - new_project_delay
+    )
+    ORDER BY q.abi_tag, q.position;
 $sql$;
 
-REVOKE ALL ON FUNCTION get_build_queue(INTEGER) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION get_build_queue(INTEGER) TO {username};
+REVOKE ALL ON FUNCTION get_build_queue(INTEGER, INTERVAL, INTERVAL) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_build_queue(INTEGER, INTERVAL, INTERVAL) TO {username};
 
 -- get_initial_statistics()
 -------------------------------------------------------------------------------

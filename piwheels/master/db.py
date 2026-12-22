@@ -38,7 +38,7 @@ itself.
 
 import inspect
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import chain, groupby
 from operator import attrgetter
 from collections import namedtuple
@@ -594,10 +594,14 @@ class Database:
 
     # NOTE: This method is not exposed on TheOracle as it is only used by
     # TheArchitect task
-    def get_build_queue(self, limit=1000):
+    def get_build_queue(self, limit=1000, new_project_delay=timedelta(0),
+                        new_release_delay=timedelta(0)):
         """
         Returns a mapping of ABI tags to an ordered list of up to *limit*
         package version tuples which currently need building for that ABI.
+        Packages whose earliest version was released less than
+        *new_project_delay* (a :class:`~datetime.timedelta`) ago are left out,
+        as are versions released less than *new_release_delay* ago.
         """
         with self._conn.begin():
             return {
@@ -608,7 +612,9 @@ class Database:
                 for abi_tag, rows in groupby(
                     self._conn.execution_options(stream_results=True).\
                     execute("SELECT abi_tag, package, version "
-                            "FROM get_build_queue(%s)", (limit,)),
+                            "FROM get_build_queue(%s, %s, %s)",
+                            (limit, new_project_delay,
+                             new_release_delay)),
                         key=attrgetter('abi_tag')
                 )
             }

@@ -173,6 +173,16 @@ def test_archive_delay_negative():
         main(['--archive-delay', '-1'])
 
 
+def test_new_project_delay_negative():
+    with pytest.raises(ArgumentError, match='must not be negative'):
+        main(['--new-project-delay', '-1'])
+
+
+def test_new_release_delay_negative():
+    with pytest.raises(ArgumentError, match='must not be negative'):
+        main(['--new-release-delay', '-1'])
+
+
 def test_no_root(caplog):
     with mock.patch('os.geteuid') as geteuid:
         geteuid.return_value = 0

@@ -47,6 +47,11 @@ class TheArchitect(tasks.PauseableTask):
     This task queries the backend database to determine which versions of
     packages have yet to be built (and aren't marked to be skipped). It pushes
     the results to :class:`~.slave_driver.SlaveDriver` to sort out.
+
+    Projects which first appeared on PyPI less than ``--new-project-delay``
+    hours ago are held back, as are releases less than ``--new-release-delay``
+    hours old, so that PyPI has a chance to quarantine malicious ones before
+    their code is run on the build slaves.
     """
     name = 'master.the_architect'
     pause_on_low_disk = True
@@ -54,6 +59,8 @@ class TheArchitect(tasks.PauseableTask):
     def __init__(self, config):
         super().__init__(config)
         self.db = Database(config.dsn)
+        self.new_project_delay = timedelta(hours=config.new_project_delay)
+        self.new_release_delay = timedelta(hours=config.new_release_delay)
         self.builds_queue = self.socket(
             transport.PUSH, protocol=protocols.the_architect)
         self.builds_queue.hwm = 10
@@ -85,7 +92,9 @@ class TheArchitect(tasks.PauseableTask):
         self.can_cancel = True
         try:
             self.builds_queue.send_msg(
-                'QUEUE', self.db.get_build_queue(100000))
+                'QUEUE', self.db.get_build_queue(
+                    100000, self.new_project_delay,
+                    self.new_release_delay))
         except OperationalError as exc:
             if isinstance(exc.orig, QueryCanceledError):
                 self.logger.warning('Cancelled query during shutdown')

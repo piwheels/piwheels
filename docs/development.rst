@@ -136,6 +136,12 @@ This task is the final database related task in the master script. Unlike
 :ref:`the-oracle` it periodically queries the database for the packages that
 need building and passes this information along to the :ref:`slave-driver`.
 
+Projects are held back until :option:`piw-master --new-project-delay` hours
+after their first release, and every release is held back until
+:option:`piw-master --new-release-delay` hours after it was released, so that
+PyPI has a chance to quarantine malicious ones before their code is run on the
+build slaves.
+
 
 .. _slave-driver:
 
