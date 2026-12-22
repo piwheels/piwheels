@@ -34,8 +34,7 @@ extra-index-url=https://www.piwheels.org/simple</pre>
         <p>Similarly, uv has a configuration file at <code>~/.config/uv/uv.toml</code>. You will
         need to add the following line to it:</p>
 
-        <pre>[global]
-extra-index-url = ["https://www.piwheels.org/simple"]</pre>
+        <pre>extra-index-url = ["https://www.piwheels.org/simple"]</pre>
 
         <p>Once that's there, uv should use piwheels.</p>
       </div>
@@ -238,7 +237,7 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
       <div>
         <p>piwheels supports Python 3 only. While most packages available will work in any version
         of Python 3, some packages are only compatible with the minor version with which they were
-        built. We build using for the ABI of the Python 3 version distributed with Debian releases.
+        built. We build for the ABI of the Python 3 version distributed with Debian releases.
         We stop building on each Debian version as it goes end-of-life:</p>
 
         <ul>
@@ -287,7 +286,7 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
         is used.</p>
       </div>
 
-      <h5>Why are the wheel files are tagged with Armv6 and Armv7?</h5>
+      <h5>Why are the wheel files tagged with Armv6 and Armv7?</h5>
       <div>
         <p>While the hardware in Raspberry Pi 1 and Zero is Armv6, Pi 2 is
         Armv7, Pi 3, 4, 400 and Zero 2 are Armv8, the (32-bit) operating system
@@ -504,7 +503,7 @@ pip3 install tensorflow-1.14.0-cp37-none-linux_armv7l.whl</pre>
         <p>Navigate to the <a href="packages.html">project page</a> for the package, and you should
         see which versions are available for each Python version. If your attempt to install a
         package failed, check if this is because we don't have a successful build for the package,
-        or the version your require. Note that installing one package may result in failure to install
+        or the version you require. Note that installing one package may result in failure to install
         another dependent package. If a build failed, it will show a
         red cross. If your issue is that the package, or a version of a package, is not available on
         piwheels, please see the following question on missing packages. If you determine there is
@@ -516,8 +515,8 @@ pip3 install tensorflow-1.14.0-cp37-none-linux_armv7l.whl</pre>
         below this to report one. Please open a new issue, and we'll follow up as we investigate.</p>
       </div>
 
-      <h5>How do I report a missing package or missing version?</h5>
-      <div id="missing">
+      <h5 id="missing">How do I report a missing package or missing version?</h5>
+      <div>
         <p>Issues with packages are tracked within the <a href="https://github.com/piwheels/packages">piwheels/packages</a>
         GitHub repository.</p>
         <p>Navigate to the <a href="packages.html">project page</a> for the package, and you should
@@ -589,7 +588,7 @@ pip3 install tensorflow-1.14.0-cp37-none-linux_armv7l.whl</pre>
                 href="https://github.com/piwheels/packages/issues/new/choose">open
                 an issue</a> and understand the risk before proceeding to
                 install it.</li>
-              <li>If not, it's probably corrupted (which expains your original
+              <li>If not, it's probably corrupted (which explains your original
                 problem). Try downloading it again, and check your internet
                 connection is stable.</li>
             </ul>

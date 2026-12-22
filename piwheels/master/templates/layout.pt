@@ -54,7 +54,7 @@
       <a id="mythic" href="https://www.mythic-beasts.com/"></a>
     </footer>
 
-    <div metal:define-slot="scripts" />
+    <div metal:define-slot="scripts" tal:omit-tag="1" />
     <script src="/banner.js"></script>
   </body>
 </html>
