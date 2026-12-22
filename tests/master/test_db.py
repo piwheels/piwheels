@@ -371,10 +371,13 @@ def test_get_build_queue_new_release(db, db_intf, with_package_version):
 
 def test_get_build_queue_binary_only_counts(db, db_intf, with_package_version):
     # A skipped version isn't built, but still shows how old the project is
+    # (0.2 is a minute old because db_intf's first query runs in a transaction,
+    # and so at a CURRENT_TIMESTAMP, from before it's inserted)
     with db.begin():
         db.execute("UPDATE versions SET skip = 'binary only'")
         db.execute("INSERT INTO versions(package, version, released) VALUES "
-                   "('foo', '0.2', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')")
+                   "('foo', '0.2', "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 minute')")
     assert db_intf.get_build_queue(new_project_delay=timedelta(hours=2)) == {
         'cp34m': [('foo', '0.2')]}
 
