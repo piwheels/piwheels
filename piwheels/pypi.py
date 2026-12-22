@@ -251,10 +251,9 @@ class PyPIEvents:
     When treated as an iterator, this class yields (package, version, timestamp,
     action) tuples indicating new packages or package versions registered on
     PyPI where action is one of 'create', 'source', 'remove', 'yank',
-    'unyank', 'quarantine' (the whole project was quarantined by PyPI's
-    admins, usually because it's malicious) or 'unquarantine' (the project's
-    quarantine was cleared). Version is always :data:`None` for the last two.
-    A small attempt is made to avoid duplicate reports, but we don't
+    'unyank', 'quarantine' (the project, or the release if version isn't
+    :data:`None`, was quarantined by PyPI's admins, usually because it's
+    malicious) or 'unquarantine' (the quarantine was cleared). A small attempt is made to avoid duplicate reports, but we don't
     attempt to avoid reporting stuff already in the database (it's simpler to
     just start from the beginning of PyPI's log and work through it).
 
@@ -288,8 +287,8 @@ class PyPIEvents:
     remove_re = re.compile(r'^remove(?: (?:project|release))?$')
     yank_re = re.compile(r'^yank release$')
     unyank_re = re.compile(r'^unyank release$')
-    quarantine_re = re.compile(r'^project quarantined$')
-    unquarantine_re = re.compile(r'^project quarantine cleared$')
+    quarantine_re = re.compile(r'^(?:project|release) quarantined$')
+    unquarantine_re = re.compile(r'^(?:project|release) quarantine cleared$')
 
     def __init__(self, *, pypi_xmlrpc='https://pypi.org/pypi',
                  pypi_json='https://pypi.org/pypi',
@@ -383,9 +382,10 @@ class PyPIEvents:
                     elif self.unyank_re.search(action) is not None:
                         yield (package, version, timestamp, 'unyank', None)
                     elif self.quarantine_re.search(action) is not None:
-                        yield (package, None, timestamp, 'quarantine', None)
+                        yield (package, version, timestamp, 'quarantine', None)
                     elif self.unquarantine_re.search(action) is not None:
-                        yield (package, None, timestamp, 'unquarantine', None)
+                        yield (package, version, timestamp, 'unquarantine',
+                               None)
             else:
                 # If the read is empty we've reached the end of the event log
                 # or an error has occurred; make sure we don't bother PyPI for

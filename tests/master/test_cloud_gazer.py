@@ -569,7 +569,15 @@ def test_quarantine_pkg(mock_events, db_queue, web_queue, skip_queue, task):
     db_queue.send('OK', '')
     db_queue.expect('SKIPPKG', ['foo', 'quarantined on PyPI'])
     db_queue.send('OK', None)
-    web_queue.expect('BOTH', 'foo')
+    db_queue.expect('PKGFILES', 'foo')
+    db_queue.send('OK', {'foo-0.1-py3-none-any.whl': '123456abcdef'})
+    db_queue.expect('PROJDATA', 'foo')
+    db_queue.send('OK', {'releases': {'0.1': {}, '0.2': {}}})
+    db_queue.expect('DELBUILD', ['foo', '0.1'])
+    db_queue.send('OK', None)
+    db_queue.expect('DELBUILD', ['foo', '0.2'])
+    db_queue.send('OK', None)
+    web_queue.expect('DELFILES', ['foo', ['foo-0.1-py3-none-any.whl']])
     web_queue.send('DONE')
     skip_queue.expect('DELPKG', 'foo')
     skip_queue.send('OK')
@@ -579,7 +587,7 @@ def test_quarantine_pkg(mock_events, db_queue, web_queue, skip_queue, task):
     db_queue.check()
     web_queue.check()
     skip_queue.check()
-    # The package and its files are left alone, just skipped
+    # The package itself stays, skipped, so it isn't rebuilt
     assert task.packages == {"foo"}
     assert task.serial == 4
 
@@ -609,7 +617,11 @@ def test_quarantine_new_pkg(mock_events, db_queue, web_queue, skip_queue,
     db_queue.send('OK', '')
     db_queue.expect('SKIPPKG', ['bar', 'quarantined on PyPI'])
     db_queue.send('OK', None)
-    web_queue.expect('BOTH', 'bar')
+    db_queue.expect('PKGFILES', 'bar')
+    db_queue.send('OK', {})
+    db_queue.expect('PROJDATA', 'bar')
+    db_queue.send('OK', {'releases': {}})
+    web_queue.expect('DELFILES', ['bar', []])
     web_queue.send('DONE')
     skip_queue.expect('DELPKG', 'bar')
     skip_queue.send('OK')
@@ -646,7 +658,8 @@ def test_quarantine_unknown_pkg(mock_events, db_queue, web_queue, skip_queue,
 
 def test_quarantine_skipped_pkg(mock_events, db_queue, web_queue, skip_queue,
                                 task):
-    # A package the maintainers have already skipped keeps its reason
+    # A package the maintainers have already skipped keeps its reason, but
+    # its builds are still deleted
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {"foo"})
     db_queue.expect('GETPYPI')
@@ -658,6 +671,16 @@ def test_quarantine_skipped_pkg(mock_events, db_queue, web_queue, skip_queue,
     ]
     db_queue.expect('GETPKGSKIP', 'foo')
     db_queue.send('OK', 'malicious')
+    db_queue.expect('PKGFILES', 'foo')
+    db_queue.send('OK', {'foo-0.1-py3-none-any.whl': '123456abcdef'})
+    db_queue.expect('PROJDATA', 'foo')
+    db_queue.send('OK', {'releases': {'0.1': {}}})
+    db_queue.expect('DELBUILD', ['foo', '0.1'])
+    db_queue.send('OK', None)
+    web_queue.expect('DELFILES', ['foo', ['foo-0.1-py3-none-any.whl']])
+    web_queue.send('DONE')
+    skip_queue.expect('DELPKG', 'foo')
+    skip_queue.send('OK')
     db_queue.expect('SETPYPI', 4)
     db_queue.send('OK', None)
     task.poll(0)
@@ -730,6 +753,114 @@ def test_unquarantine_unknown_pkg(mock_events, db_queue, web_queue, task):
     db_queue.check()
     web_queue.check()
     assert task.packages == {"foo"}
+    assert task.serial == 4
+
+
+@pytest.mark.parametrize('skip, new_skip', [
+    ('', 'quarantined on PyPI'),
+    # An existing skip (including binary only) keeps its reason
+    ('binary only', None),
+    ('malicious', None),
+])
+def test_quarantine_ver(mock_events, db_queue, web_queue, skip_queue, task,
+                        skip, new_skip):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '0.1', dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('GETSKIP', ['foo', '0.1'])
+    db_queue.send('OK', skip)
+    if new_skip is not None:
+        db_queue.expect('SKIPVER', ['foo', '0.1', new_skip])
+        db_queue.send('OK', None)
+    db_queue.expect('VERFILES', ['foo', '0.1'])
+    db_queue.send('OK', {'foo-0.1-py3-none-any.whl'})
+    db_queue.expect('DELBUILD', ['foo', '0.1'])
+    db_queue.send('OK', None)
+    web_queue.expect('DELFILES', ['foo', ['foo-0.1-py3-none-any.whl']])
+    web_queue.send('DONE')
+    skip_queue.expect('DELVER', ['foo', '0.1'])
+    skip_queue.send('OK')
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    assert task.serial == 4
+
+
+def test_quarantine_unknown_ver(mock_events, db_queue, web_queue, skip_queue,
+                                task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '0.9', dt('2018-07-11 16:43:11'), 'quarantine', None),
+    ]
+    db_queue.expect('GETSKIP', ['foo', '0.9'])
+    db_queue.send('OK', None)
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    skip_queue.check()
+    assert task.serial == 4
+
+
+def test_unquarantine_ver(mock_events, db_queue, web_queue, task):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '0.1', dt('2018-07-11 16:43:11'), 'unquarantine', None),
+    ]
+    db_queue.expect('GETSKIP', ['foo', '0.1'])
+    db_queue.send('OK', 'quarantined on PyPI')
+    db_queue.expect('SKIPVER', ['foo', '0.1', ''])
+    db_queue.send('OK', None)
+    web_queue.expect('BOTH', 'foo')
+    web_queue.send('DONE')
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
+    assert task.serial == 4
+
+
+@pytest.mark.parametrize('skip', [None, '', 'binary only', 'malicious'])
+def test_unquarantine_ver_other_skip(mock_events, db_queue, web_queue, task,
+                                     skip):
+    # Unknown versions, and skips not set by the quarantine, are left alone
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {"foo"})
+    db_queue.expect('GETPYPI')
+    db_queue.send('OK', 3)
+    task.once()
+    db_queue.check()
+    mock_events[:] = [
+        ('foo', '0.1', dt('2018-07-11 16:43:11'), 'unquarantine', None),
+    ]
+    db_queue.expect('GETSKIP', ['foo', '0.1'])
+    db_queue.send('OK', skip)
+    db_queue.expect('SETPYPI', 4)
+    db_queue.send('OK', None)
+    task.poll(0)
+    db_queue.check()
+    web_queue.check()
     assert task.serial == 4
 
 

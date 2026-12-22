@@ -57,13 +57,14 @@ class CloudGazer(tasks.PauseableTask):
     Project descriptions are only looked up when a package or version is new
     to the database, rather than for every event.
 
-    When PyPI's admins quarantine a project (usually because it's malicious)
-    the package is marked skipped with :attr:`quarantine_reason`, and any
-    queued or running builds of it are cancelled. Its existing files are left
-    alone, for the maintainers to deal with. If the package is already skipped
-    its reason is kept. When PyPI clears the quarantine, the skip is lifted,
-    but only if its reason is still :attr:`quarantine_reason`, so a skip set
-    by the maintainers is never undone.
+    When PyPI's admins quarantine a project or a release (usually because
+    it's malicious) the package or version is marked skipped with
+    :attr:`quarantine_reason`, any queued or running builds of it are
+    cancelled, and its builds and files are deleted. If it's already skipped
+    its reason is kept. When PyPI clears the quarantine, the skip is lifted
+    (so it's rebuilt), but only if its reason is still
+    :attr:`quarantine_reason`, so a skip set by the maintainers is never
+    undone.
     """
     name = 'master.cloud_gazer'
     quarantine_reason = 'quarantined on PyPI'
@@ -167,9 +168,15 @@ class CloudGazer(tasks.PauseableTask):
                 'ignoring version with silly length: %s %s', package, version)
             return
         if action == 'quarantine':
-            self.quarantine_package(package)
+            if version is None:
+                self.quarantine_package(package)
+            else:
+                self.quarantine_version(package, version)
         elif action == 'unquarantine':
-            self.unquarantine_package(package)
+            if version is None:
+                self.unquarantine_package(package)
+            else:
+                self.unquarantine_version(package, version)
         elif action == 'remove':
             if version is None:
                 self.logger.info('marking package %s for deletion', package)
@@ -242,8 +249,8 @@ class CloudGazer(tasks.PauseableTask):
 
     def quarantine_package(self, package):
         """
-        Mark *package*, which PyPI has quarantined, as skipped, and cancel any
-        queued or running builds of it.
+        Mark *package*, which PyPI has quarantined, as skipped, cancel any
+        queued or running builds of it, and delete its builds and files.
         """
         if package not in self.packages:
             self.logger.info(
@@ -252,13 +259,19 @@ class CloudGazer(tasks.PauseableTask):
         skip = self.db.get_package_skip(package)
         if skip:
             self.logger.warning(
-                'package %s quarantined on PyPI; already skipped (%s)',
-                package, skip)
-            return
-        self.logger.warning(
-            'package %s quarantined on PyPI; marking it skipped', package)
-        self.db.skip_package(package, self.quarantine_reason)
-        self.web_queue.send_msg('BOTH', package)
+                'package %s quarantined on PyPI; deleting its builds '
+                '(already skipped: %s)', package, skip)
+        else:
+            self.logger.warning(
+                'package %s quarantined on PyPI; skipping it and deleting '
+                'its builds', package)
+            self.db.skip_package(package, self.quarantine_reason)
+        # The files' records go with their builds, so gather their names
+        # first for TheScribe to delete
+        filenames = sorted(self.db.get_package_files(package))
+        for version in self.db.get_project_data(package)['releases']:
+            self.db.delete_build(package, version)
+        self.web_queue.send_msg('DELFILES', [package, filenames])
         self.skip_queue.send_msg('DELPKG', package)
         self.web_queue.recv_msg()
         self.skip_queue.recv_msg()
@@ -266,7 +279,7 @@ class CloudGazer(tasks.PauseableTask):
     def unquarantine_package(self, package):
         """
         Lift the skip on *package*, whose quarantine PyPI has cleared, if it
-        was skipped because of the quarantine.
+        was skipped because of the quarantine. It'll then be rebuilt.
         """
         if package not in self.packages:
             self.logger.info(
@@ -281,5 +294,58 @@ class CloudGazer(tasks.PauseableTask):
         self.logger.warning(
             'quarantine of package %s cleared on PyPI; unskipping it', package)
         self.db.skip_package(package, '')
+        self.web_queue.send_msg('BOTH', package)
+        self.web_queue.recv_msg()
+
+    def quarantine_version(self, package, version):
+        """
+        Mark *version* of *package*, which PyPI has quarantined, as skipped,
+        cancel any queued or running builds of it, and delete its builds and
+        files.
+        """
+        skip = self.db.get_version_skip(package, version)
+        if skip is None:
+            self.logger.info(
+                'ignoring quarantine of unknown package %s version %s',
+                package, version)
+            return
+        if skip:
+            self.logger.warning(
+                'package %s version %s quarantined on PyPI; deleting its '
+                'builds (already skipped: %s)', package, version, skip)
+        else:
+            self.logger.warning(
+                'package %s version %s quarantined on PyPI; skipping it and '
+                'deleting its builds', package, version)
+            self.db.skip_package_version(
+                package, version, self.quarantine_reason)
+        filenames = sorted(self.db.get_version_files(package, version))
+        self.db.delete_build(package, version)
+        self.web_queue.send_msg('DELFILES', [package, filenames])
+        self.skip_queue.send_msg('DELVER', [package, version])
+        self.web_queue.recv_msg()
+        self.skip_queue.recv_msg()
+
+    def unquarantine_version(self, package, version):
+        """
+        Lift the skip on *version* of *package*, whose quarantine PyPI has
+        cleared, if it was skipped because of the quarantine. It'll then be
+        rebuilt.
+        """
+        skip = self.db.get_version_skip(package, version)
+        if skip is None:
+            self.logger.info(
+                'ignoring cleared quarantine of unknown package %s version %s',
+                package, version)
+            return
+        if skip != self.quarantine_reason:
+            self.logger.warning(
+                'quarantine of package %s version %s cleared on PyPI; leaving '
+                'it skipped (%s)', package, version, skip or 'not skipped')
+            return
+        self.logger.warning(
+            'quarantine of package %s version %s cleared on PyPI; unskipping '
+            'it', package, version)
+        self.db.skip_package_version(package, version, '')
         self.web_queue.send_msg('BOTH', package)
         self.web_queue.recv_msg()
