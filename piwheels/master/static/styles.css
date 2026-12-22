@@ -340,9 +340,11 @@ footer #mythic {
 .button:hover { color: white; background-color: #14679e; }
 
 .prerelease { background-color: #ffdf76; }
-.yanked { color: white; background-color: #d52d40; }
+.yanked,
+.quarantined { color: white; background-color: #d52d40; }
 .prerelease,
-.yanked {
+.yanked,
+.quarantined {
   border-radius: 3px;
   text-transform: uppercase;
   font-size: 0.65rem;
@@ -481,3 +483,12 @@ footer #mythic {
 #pipdeps + p.more:hover { text-decoration: underline; }
 
 #timestamp { text-align: right; color: #99999b; }
+
+.quarantine-notice {
+  border: 2px solid #d52d40;
+  border-radius: 4px;
+  background-color: #fdecee;
+  padding: 0.5em 1em;
+  margin: 1em 0;
+}
+.quarantine-notice p { margin: 0.5em 0; }

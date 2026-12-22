@@ -67,7 +67,7 @@ class CloudGazer(tasks.PauseableTask):
     undone.
     """
     name = 'master.cloud_gazer'
-    quarantine_reason = 'quarantined on PyPI'
+    quarantine_reason = const.QUARANTINE_REASON
 
     def __init__(self, config):
         super().__init__(config)

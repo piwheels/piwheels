@@ -247,6 +247,8 @@ def test_write_pkg_index(db_queue, task, scribe_queue, master_config, project_da
     scribe_queue.send_msg(msg, 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -285,6 +287,8 @@ def test_write_new_pkg_index(db_queue, task, scribe_queue, master_config, projec
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -315,6 +319,8 @@ def test_write_pkg_index_with_yanked_files(db_queue, task, scribe_queue, master_
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -353,6 +359,8 @@ def test_write_pkg_index_with_requires_python(db_queue, task, scribe_queue, mast
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -394,6 +402,8 @@ def test_write_pkg_index_with_yanked_files_and_requires_python(
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -431,6 +441,8 @@ def test_write_pkg_index_with_aliases(db_queue, task, scribe_queue, master_confi
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', ['Foo'])
     task.poll(0)
@@ -468,6 +480,8 @@ def test_write_pkg_index_with_existing_alias(db_queue, task, scribe_queue, maste
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', ['Foo'])
     task.poll(0)
@@ -507,6 +521,8 @@ def test_write_pkg_index_external_files(db_queue, task, scribe_queue, master_con
     scribe_queue.send_msg('BOTH', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -537,6 +553,8 @@ def test_write_pkg_project_no_files(db_queue, task, scribe_queue, master_config,
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -585,6 +603,8 @@ def test_write_pkg_project_deleted_file(db_queue, task, scribe_queue, master_con
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -617,6 +637,8 @@ def test_write_pkg_project_no_deps(db_queue, task, scribe_queue, master_config, 
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -700,6 +722,8 @@ def test_write_pkg_project_external_files(db_queue, task, scribe_queue, master_c
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -769,6 +793,8 @@ def test_write_pkg_project_with_deps(db_queue, task, scribe_queue, master_config
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -833,6 +859,84 @@ def test_write_pkg_project_with_deps(db_queue, task, scribe_queue, master_config
     assert scribe_queue.recv_msg() == ('DONE', None)
 
 
+def _write_quarantine_page(db_queue, task, scribe_queue, master_config,
+                           project_data, package_skip):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
+    task.once()
+    scribe_queue.send_msg('PROJECT', 'foo')
+    db_queue.expect('PROJDATA', 'foo')
+    db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', package_skip)
+    db_queue.expect('GETPKGNAMES', 'foo')
+    db_queue.send('OK', [])
+    task.poll(0)
+    db_queue.check()
+    assert scribe_queue.recv_msg() == ('DONE', None)
+    project = Path(master_config.output_path) / 'project' / 'foo'
+    with (project / 'json' / 'index.json').open() as f:
+        data = json.load(f)
+    return make_bs(project / 'index.html'), data
+
+
+def test_write_pkg_project_quarantined(db_queue, task, scribe_queue,
+                                       master_config, project_data):
+    # A quarantined package's builds have been deleted, and its releases'
+    # skip reasons fall back to the package's
+    for release in project_data['releases'].values():
+        release['files'] = {}
+        release['skip'] = 'quarantined on PyPI'
+    proj_bs, data = _write_quarantine_page(
+        db_queue, task, scribe_queue, master_config, project_data,
+        'quarantined on PyPI')
+    notice = proj_bs.find('div', id='quarantine')
+    assert notice is not None
+    assert 'quarantined by PyPI' in notice.text
+    install = proj_bs.find(id='install-command')
+    assert install.name == 'p' and 'Not available' in install.text
+    assert proj_bs.find('pre') is None
+    # The notice covers every release, so they get no label of their own
+    assert proj_bs.find('span', class_='quarantined') is None
+    assert data['quarantined'] is True
+    assert all(r['quarantined'] for r in data['releases'].values())
+
+
+def test_write_pkg_project_quarantined_release(db_queue, task, scribe_queue,
+                                               master_config, project_data):
+    for release in project_data['releases'].values():
+        release['files'] = {}
+        release['skip'] = 'quarantined on PyPI'
+    proj_bs, data = _write_quarantine_page(
+        db_queue, task, scribe_queue, master_config, project_data, '')
+    assert proj_bs.find('div', id='quarantine') is None
+    install = proj_bs.find('pre', id='install-command')
+    assert install is not None and 'pip3 install foo' in install.text
+    label = proj_bs.find('span', class_='quarantined')
+    assert label is not None and label.text == 'quarantined'
+    assert data['quarantined'] is False
+    assert all(r['quarantined'] for r in data['releases'].values())
+
+
+@pytest.mark.parametrize('package_skip', ['', 'malicious'])
+def test_write_pkg_project_not_quarantined(db_queue, task, scribe_queue,
+                                           master_config, project_data,
+                                           package_skip):
+    # Other skip reasons don't show as quarantined
+    for release in project_data['releases'].values():
+        release['skip'] = package_skip
+    proj_bs, data = _write_quarantine_page(
+        db_queue, task, scribe_queue, master_config, project_data,
+        package_skip)
+    assert proj_bs.find('div', id='quarantine') is None
+    assert proj_bs.find('span', class_='quarantined') is None
+    assert proj_bs.find('pre', id='install-command') is not None
+    assert data['quarantined'] is False
+    assert not any(r['quarantined'] for r in data['releases'].values())
+
+
 def test_write_pkg_project_yanked(db_queue, task, scribe_queue, master_config, project_data):
     project_data['description'] = 'Some description'
     for release in project_data['releases'].values():
@@ -847,6 +951,8 @@ def test_write_pkg_project_yanked(db_queue, task, scribe_queue, master_config, p
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -911,6 +1017,8 @@ def test_write_pkg_project_prerelease(db_queue, task, scribe_queue, master_confi
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -971,6 +1079,8 @@ def test_write_pkg_project_yanked_prerelease(db_queue, task, scribe_queue, maste
     scribe_queue.send_msg('PROJECT', 'foo')
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -1224,6 +1334,8 @@ def test_delete_version(db_queue, task, scribe_queue, master_config, project_dat
     })
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     root = Path(master_config.output_path)
@@ -1288,6 +1400,8 @@ def test_delete_version_missing_file(db_queue, task, scribe_queue, master_config
     })
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     root = Path(master_config.output_path)
@@ -1341,6 +1455,8 @@ def test_delete_files(db_queue, task, scribe_queue, master_config, project_data)
     scribe_queue.send_msg('DELFILES', ['foo', filenames + ['missing.whl']])
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)
@@ -1385,6 +1501,8 @@ def _delete_version_0_1(db_queue, task, scribe_queue, project_data, old_files):
     db_queue.send('OK', set(old_files))
     db_queue.expect('PROJDATA', 'foo')
     db_queue.send('OK', project_data)
+    db_queue.expect('GETPKGSKIP', 'foo')
+    db_queue.send('OK', '')
     db_queue.expect('GETPKGNAMES', 'foo')
     db_queue.send('OK', [])
     task.poll(0)

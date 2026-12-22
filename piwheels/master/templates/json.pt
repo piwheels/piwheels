@@ -39,9 +39,11 @@
  'summary': &lt;str&gt;,
  'pypi_url': &lt;str&gt;,
  'piwheels_url': &lt;str&gt;,
+ 'quarantined': True|False,
  'releases': {
     &lt;str&gt;: {
        'skip_reason': &lt;str&gt;,
+       'quarantined': True|False,
        'prerelease': True|False,
        'released': &lt;str YYYY-MM-DD HH:MM:SS&gt;,
        'yanked': True|False,

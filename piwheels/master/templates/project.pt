@@ -16,13 +16,23 @@
     <section>
       <div class="content">
         <h2 id="package" data-package="${package}">${title}</h2>
+        <div tal:condition="quarantined" id="quarantine" class="quarantine-notice">
+          <p><strong>This project has been quarantined by PyPI.</strong></p>
+          <p>PyPI's administrators quarantine projects reported as malicious
+          or abusive while they investigate. piwheels has removed its files
+          and won't build it unless PyPI clears the quarantine.</p>
+        </div>
         <p id="description">${description}</p>
 
         <h3 id="install">Installation</h3>
+        <p tal:condition="quarantined" id="install-command">Not available:
+        this project has been quarantined by PyPI.</p>
+        <span tal:condition="not quarantined" tal:omit-tag="1">
         <p>In a virtualenv (see <a href="/faq.html#venv">these instructions if you need to create one</a>):</p>
         <pre tal:condition="apt_dependencies" id="install-command">sudo apt install ${' '.join(apt_dependencies)}
 pip3 install ${package}</pre>
         <pre tal:condition="not apt_dependencies" id="install-command">pip3 install ${package}</pre>
+        </span>
         <h3 id="dependencies">Dependencies</h3>
         <ul id="pipdeps">
           <li tal:repeat="pkg pip_dependencies"><a href="/project/${pkg}/">${pkg}</a></li>
@@ -83,6 +93,8 @@ pip3 install ${package}</pre>
                   ${version.original}
                   <span tal:condition="version.is_prerelease" class="prerelease">pre-release</span>
                   <span tal:condition="release.yanked" class="yanked">yanked</span>
+                  <span tal:condition="release.quarantined and not quarantined" class="quarantined"
+                    title="This release has been quarantined by PyPI">quarantined</span>
                 </td>
                 <td title="${release.released.strftime('%Y-%m-%d %H:%M:%S %Z')}">${release.released.strftime('%Y-%m-%d')}</td>
                 <span tal:repeat="abi all_abis" tal:omit-tag="1">
