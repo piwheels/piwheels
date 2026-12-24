@@ -130,7 +130,7 @@ pip3 install ${package}</pre>
             </span>
           </tbody>
         </table>
-        <p tal:condition="not releases">There are no releases of this package yet</p>
+        <p tal:condition="not releases">There are no releases of this package</p>
 
         <h3 id="issues">Issues with this package?</h3>
         <ul>
