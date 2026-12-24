@@ -192,6 +192,16 @@ write access to the output directory.
             help="Resume building once the output path has at least this "
             "much free space again (default: %(default)s)")
         parser.add_argument(
+            '--new-project-delay', metavar='HOURS', type=float, default=48,
+            help="Don't build a project until this many hours after its first "
+            "release, to give PyPI time to quarantine malicious projects; 0 "
+            "disables the delay (default: %(default)s)")
+        parser.add_argument(
+            '--new-release-delay', metavar='HOURS', type=float, default=6,
+            help="Don't build any release until this many hours after it was "
+            "released, to give PyPI time to quarantine malicious releases of "
+            "existing projects; 0 disables the delay (default: %(default)s)")
+        parser.add_argument(
             '--dev-mode', action='store_true',
             help="Run the master in development mode, which reduces some "
             "timeouts and tweaks some defaults")
@@ -292,6 +302,10 @@ write access to the output directory.
         config = parser.parse_args(args)
         if config.archive_delay is not None and config.archive_delay < 0:
             parser.error('--archive-delay must not be negative')
+        if config.new_project_delay < 0:
+            parser.error('--new-project-delay must not be negative')
+        if config.new_release_delay < 0:
+            parser.error('--new-release-delay must not be negative')
         if config.archive_at is not None and config.archive_delay is not None:
             parser.error('--archive-at and --archive-delay are mutually '
                          'exclusive')

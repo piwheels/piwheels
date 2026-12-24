@@ -481,6 +481,8 @@ def master_config(request, tmpdir):
     config.archive_dir = None
     config.archive_delay = None
     config.archive_at = None
+    config.new_project_delay = 48
+    config.new_release_delay = 6
     return config
 
 

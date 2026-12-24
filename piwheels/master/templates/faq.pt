@@ -172,9 +172,12 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
       <div>
         <p>piwheels should notice the registration of a new package or
         version within about 10 seconds. How long it takes for that version
-        to be built then depends on two factors:</p>
+        to be built then depends on three factors:</p>
 
         <ul>
+          <li><em>Safety delay</em>. We wait about six hours before building a
+            new release, and about two days after a new project's first
+            release, to give PyPI time to quarantine anything malicious.</li>
           <li><em>Build queue</em>. Sometimes, particularly when a new Debian
             version is released, piwheels will be busy working through a
             large build queue, and it may take a while to reach a
@@ -187,9 +190,8 @@ $ virtualenv -p /usr/bin/python3 testpip</pre>
         </ul>
 
         <p>So ultimately the time for a new release to appear can be anything
-        from about 10 seconds up to several hours (for complex to build
-        packages) or several days (when piwheels has a large backlog of
-        packages to work through).</p>
+        from about six hours up to several days (for new projects, or when
+        piwheels has a large backlog of packages to work through).</p>
       </div>
 
       <h5>Does piwheels use cross-compilation?</h5>

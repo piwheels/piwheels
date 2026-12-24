@@ -340,6 +340,72 @@ def test_get_build_queue_partial(db_intf, with_build):
     assert db_intf.get_build_queue() == {'cp35m': [('foo', '0.1')]}
 
 
+def test_get_build_queue_new_project(db, db_intf, with_package_version):
+    with db.begin():
+        db.execute("UPDATE versions SET released = "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 hour'")
+    delay = timedelta(hours=2)
+    assert db_intf.get_build_queue(new_project_delay=delay) == {}
+    assert db_intf.get_build_queue() == {'cp34m': [('foo', '0.1')]}
+    # Once the first release is old enough, later ones aren't held back
+    with db.begin():
+        db.execute("UPDATE versions SET released = "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '3 hours'")
+        db.execute("INSERT INTO versions(package, version, released) VALUES "
+                   "('foo', '0.2', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')")
+    assert db_intf.get_build_queue(new_project_delay=delay) == {
+        'cp34m': [('foo', '0.1'), ('foo', '0.2')]}
+
+
+def test_get_build_queue_new_release(db, db_intf, with_package_version):
+    with db.begin():
+        db.execute("INSERT INTO versions(package, version, released) VALUES "
+                   "('foo', '0.2', "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 hour')")
+    assert db_intf.get_build_queue(new_release_delay=timedelta(hours=2)) == {
+        'cp34m': [('foo', '0.1')]}
+    assert db_intf.get_build_queue(
+        new_release_delay=timedelta(minutes=30)) == {
+        'cp34m': [('foo', '0.1'), ('foo', '0.2')]}
+
+
+def test_get_build_queue_source_added(db, db_intf, with_package_version):
+    # Adding a source distribution to an old binary only version restarts the
+    # release delay
+    delay = timedelta(hours=2)
+    db_intf.skip_package_version('foo', '0.1', 'binary only')
+    assert db_intf.get_build_queue(new_release_delay=delay) == {}
+    db_intf.skip_package_version('foo', '0.1', '')
+    assert db_intf.get_build_queue(new_release_delay=delay) == {}
+    assert db_intf.get_build_queue() == {'cp34m': [('foo', '0.1')]}
+    with db.begin():
+        db.execute("UPDATE versions "
+                   "SET source_added = source_added - INTERVAL '3 hours'")
+    assert db_intf.get_build_queue(new_release_delay=delay) == {
+        'cp34m': [('foo', '0.1')]}
+
+
+def test_get_build_queue_unskip_other_reason(db_intf, with_package_version):
+    # Lifting any other skip doesn't
+    db_intf.skip_package_version('foo', '0.1', 'broken')
+    db_intf.skip_package_version('foo', '0.1', '')
+    assert db_intf.get_build_queue(new_release_delay=timedelta(hours=2)) == {
+        'cp34m': [('foo', '0.1')]}
+
+
+def test_get_build_queue_binary_only_counts(db, db_intf, with_package_version):
+    # A skipped version isn't built, but still shows how old the project is
+    # (0.2 is a minute old because db_intf's first query runs in a transaction,
+    # and so at a CURRENT_TIMESTAMP, from before it's inserted)
+    with db.begin():
+        db.execute("UPDATE versions SET skip = 'binary only'")
+        db.execute("INSERT INTO versions(package, version, released) VALUES "
+                   "('foo', '0.2', "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '1 minute')")
+    assert db_intf.get_build_queue(new_project_delay=timedelta(hours=2)) == {
+        'cp34m': [('foo', '0.2')]}
+
+
 def test_get_statistics(db_intf, with_files):
     expected = {
         'packages_built': 1,

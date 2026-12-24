@@ -68,12 +68,38 @@ def test_architect_queue(db, with_build, task, builds_queue):
         assert builds_queue.recv_msg() == ('QUEUE', {'cp34m': [['foo', '0.1']]})
 
 
+def test_architect_new_project_delay(db, with_package_version, task,
+                                     builds_queue):
+    with db.begin():
+        db.execute("UPDATE versions SET released = "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '47 hours'")
+    task.update_build_queue()
+    assert builds_queue.recv_msg() == ('QUEUE', {})
+    task.new_project_delay = timedelta(hours=46)
+    task.update_build_queue()
+    assert builds_queue.recv_msg() == ('QUEUE', {'cp34m': [['foo', '0.1']]})
+
+
+def test_architect_new_release_delay(db, with_build, task, builds_queue):
+    with db.begin():
+        db.execute("INSERT INTO versions(package, version, released) VALUES "
+                   "('foo', '0.2', "
+                   "CURRENT_TIMESTAMP AT TIME ZONE 'UTC' - INTERVAL '5 hours')")
+    task.update_build_queue()
+    assert builds_queue.recv_msg() == ('QUEUE', {'cp35m': [['foo', '0.1']]})
+    task.new_release_delay = timedelta(hours=4)
+    task.update_build_queue()
+    assert builds_queue.recv_msg() == (
+        'QUEUE', {'cp34m': [['foo', '0.2']], 'cp35m': [['foo', '0.1']]})
+
+
 def test_architect_cancel(db, with_build, task, builds_queue):
     try:
         with mock.patch('piwheels.master.the_architect.Database') as db:
             query_event = Event()
             cancelled = Event()
-            def get_build_queue(limit):
+            def get_build_queue(limit, new_project_delay,
+                                new_release_delay):
                 if query_event.wait(5):
                     cancelled.set()
                     raise QueryCanceledError()
