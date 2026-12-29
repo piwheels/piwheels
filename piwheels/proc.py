@@ -26,6 +26,8 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import os
+import signal
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -67,13 +69,39 @@ def _test_term(args, start, timeout, event):
         raise ProcessTerminated(args, event)
 
 
+def _signal(p, sig, group):
+    """
+    Send *sig* to the process *p* and, if *group* is true (*p* was started in
+    its own session, so it leads its own process group), to every process in
+    that group.
+
+    Signalling only *p* would leave its children running: when pip is
+    stopped, the compilers, cargo, and build backends it started carry on
+    (and keep using memory and CPU) after it exits.
+    """
+    if group:
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            # Every process in the group has already exited
+            pass
+    elif sig == signal.SIGTERM:
+        p.terminate()
+    else:
+        p.kill()
+
+
 def call(args, *posargs, event=None, timeout=None, **kwargs):
     """
     A version of :func:`subprocess.call` which watches *event* for early
-    termination.
+    termination, and stops the process (and any children it started) if
+    *timeout* seconds pass first.
     """
     if timeout is not None:
         timeout = timedelta(seconds=timeout)
+    # A new session by default, so the process can be stopped along with
+    # all of its children
+    group = kwargs.setdefault('start_new_session', True)
     with subprocess.Popen(args, *posargs, **kwargs) as p:
         start = datetime.now(UTC)
         while True:
@@ -83,12 +111,14 @@ def call(args, *posargs, event=None, timeout=None, **kwargs):
                 except subprocess.TimeoutExpired:
                     _test_term(args, start, timeout, event)
             except:
-                p.terminate()
+                _signal(p, signal.SIGTERM, group)
                 try:
                     p.wait(10)
                 except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
+                    pass
+                # Kill anything left, including children which outlived p
+                _signal(p, signal.SIGKILL, group)
+                p.wait()
                 raise
 
 
@@ -110,15 +140,20 @@ def check_output(args, *posargs, event=None, timeout=None, **kwargs):
     """
     if timeout is not None:
         timeout = timedelta(seconds=timeout)
-    with subprocess.Popen(args, *posargs, stdout=subprocess.PIPE, **kwargs) as p:
+    group = kwargs.setdefault('start_new_session', True)
+    with subprocess.Popen(
+            args, *posargs, stdout=subprocess.PIPE, **kwargs) as p:
 
         def stop_nicely():
-            p.terminate()
+            _signal(p, signal.SIGTERM, group)
             try:
                 out, err = p.communicate(timeout=1)
             except subprocess.TimeoutExpired:
-                p.kill()
+                _signal(p, signal.SIGKILL, group)
                 out, err = p.communicate()
+            else:
+                # Kill anything left, including children which outlived p
+                _signal(p, signal.SIGKILL, group)
             return out, err
 
         start = datetime.now(UTC)

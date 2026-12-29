@@ -561,6 +561,8 @@ def test_builder_build_success(mock_archive, tmpdir):
         assert b.status
         args, kwargs = proc_mock.call.call_args
         assert args[0][2] == 'foo==0.1'
+        # The builder's timeout (5 minutes by default) is applied to pip
+        assert kwargs['timeout'] == 300
         assert len(b.wheels) == 1
         assert b.wheels[0].filename == 'foo-0.1-cp34-cp34m-linux_armv7l.whl'
 
@@ -570,18 +572,20 @@ def test_builder_build_timeout(tmpdir):
             mock.patch('piwheels.slave.builder.proc') as proc_mock, \
             mock.patch('piwheels.slave.builder.datetime') as time_mock:
         tmpdir_mock().name = str(tmpdir)
-        proc_mock.call.side_effect = proc.TimeoutExpired(['pip3'], 300)
+        proc_mock.call.side_effect = proc.TimeoutExpired(['pip3'], 10800)
         now = datetime.now(UTC)
         time_mock.now.side_effect = [
             now, now + timedelta(seconds=100), now + timedelta(seconds=1000),
             now + timedelta(seconds=1001)]
-        b = builder.Builder('foo', '0.1')
+        b = builder.Builder('foo', '0.1', timeout=timedelta(hours=3))
         b.start()
         b.join(1)
         assert not b.is_alive()
         assert not b.status
         args, kwargs = proc_mock.call.call_args
         assert args[0][2] == 'foo==0.1'
+        assert kwargs['timeout'] == 10800
+        assert 'timed out after 10800 seconds' in b.output
         assert len(b.wheels) == 0
 
 

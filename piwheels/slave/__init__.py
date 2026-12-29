@@ -105,7 +105,7 @@ terminated, either by Ctrl+C, SIGTERM, or by the remote piw-master script.
             "(default: %(default)s)")
         parser.add_argument(
             '-t', '--timeout', env_var='PIW_TIMEOUT', metavar='DURATION',
-            default='3h', type=duration,
+            default='6h', type=duration,
             help="The time to wait before assuming a build has failed "
             "(default: %(default)s)")
         parser.add_argument(
