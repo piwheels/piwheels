@@ -41,21 +41,22 @@
         </div>
 
         <h3>By ABI</h3>
+        <div class="table-scroll">
         <table class="status-abis">
           <thead>
             <tr>
               <th>ABI</th>
-              <th>Platform</th>
+              <th class="platform">Platform</th>
               <th class="num">Queue</th>
               <th class="num">Change</th>
-              <th class="num">Builds (last hour)</th>
+              <th class="num">Builds <span class="wide">(last hour)</span><span class="narrow">/hr</span></th>
               <th>State</th>
             </tr>
           </thead>
           <tbody>
             <tr tal:repeat="abi abis">
-              <td><span class="swatch" style="background-color: ${abi.color}"></span>${abi.abi}</td>
-              <td>${abi.platform}</td>
+              <td class="abi"><span class="swatch" style="background-color: ${abi.color}"></span>${abi.abi}</td>
+              <td class="platform">${abi.platform}</td>
               <td class="num">${'{:,}'.format(abi.queue)}</td>
               <td class="num">${'{:+,}'.format(abi.queue_change)}</td>
               <td class="num">${'{:,}'.format(abi.builds)}</td>
@@ -66,6 +67,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
 
         <h3>History</h3>
         <div class="status-charts">
@@ -94,7 +96,7 @@
                      style="width: ${res.percent}%"></div>
               </div>
             </td>
-            <td class="num">${res.percent}% used</td>
+            <td class="num percent">${res.percent}%<span class="wide"> used</span></td>
             <td class="num">${res.detail}</td>
           </tr>
         </table>

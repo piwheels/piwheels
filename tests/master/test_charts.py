@@ -34,7 +34,8 @@ import pytest
 from bs4 import BeautifulSoup
 
 from piwheels.master.charts import (
-    nice_ceiling, format_number, time_chart, SERIES_COLORS, LEFT, WIDTH, RIGHT)
+    nice_ceiling, format_number, time_chart, SERIES_COLORS, LEFT, WIDTH, RIGHT,
+    LABEL_GAP)
 
 
 UTC = timezone.utc
@@ -74,7 +75,8 @@ def test_nice_ceiling_covers_value():
 @pytest.mark.parametrize('value, expected', [
     (0, '0'),
     (950, '950'),
-    (9500, '9,500'),
+    (1000, '1k'),
+    (9500, '9.5k'),
     (15000, '15k'),
     (2500000, '2.5M'),
     (1.5, '1.5'),
@@ -139,3 +141,12 @@ def test_chart_escapes_labels(times):
     parsed = parse(svg)
     assert not parsed.find('b')
     assert json.loads(parsed['data-chart'])['series'][0]['label'] == '<b>'
+
+
+def test_end_labels_kept_apart(times):
+    # Series ending at nearly the same value get labels at least LABEL_GAP
+    # apart, so they don't overlap
+    svg = parse(time_chart(times, [
+        ('cp311', [200] * 13, 0), ('cp313', [201] * 13, 1)]))
+    ys = sorted(float(t['y']) for t in svg.find_all('text', class_='end-label'))
+    assert ys[1] - ys[0] >= LABEL_GAP

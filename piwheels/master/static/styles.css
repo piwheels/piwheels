@@ -513,7 +513,7 @@ footer #mythic {
 
 .status-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   grid-gap: 1em;
   margin-bottom: 1.5rem;
 }
@@ -528,6 +528,10 @@ footer #mythic {
 .status-tile .value { font-size: 2em; font-weight: bold; color: #191919; }
 .status-tile .detail { color: #666666; font-size: 0.9em; }
 
+.table-scroll { overflow-x: auto; margin-bottom: 1rem; }
+.table-scroll table { margin-bottom: 0; }
+.status-abis td.abi { white-space: nowrap; }
+.status-abis .narrow { display: none; }
 .status-abis th, .status-resources th { text-align: left; }
 .status-abis th.num { text-align: right; }
 .status-abis td, .status-abis th { padding: 0.4em 0.6em; }
@@ -550,7 +554,8 @@ footer #mythic {
 
 .status-charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(26rem, 1fr));
+  /* min() lets a chart shrink below 26rem on narrow screens */
+  grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
   grid-gap: 1.5em;
   margin-bottom: 1.5rem;
 }
@@ -622,6 +627,7 @@ svg.chart .crosshair {
 
 .status-resources td, .status-resources th { padding: 0.3em 0.6em; }
 .status-resources .meter-cell { width: 50%; }
+.status-resources .percent { white-space: nowrap; }
 
 .meter {
   height: 0.8em;
@@ -631,3 +637,16 @@ svg.chart .crosshair {
 }
 .meter-fill { height: 100%; background-color: #257de0; border-radius: 4px; }
 .meter-high { background-color: #dc3c3d; }
+
+@media screen and (max-width: 50rem) {
+  .status-tile .value { font-size: 1.5em; }
+  .status-abis .platform, .status-abis .wide { display: none; }
+  .status-abis .narrow { display: inline; }
+  .status-abis td, .status-abis th { padding: 0.4em 0.3em; }
+  /* The charts scale down with the page, so their text needs to be larger
+     (in the chart's own units) to stay readable */
+  svg.chart .tick, svg.chart .end-label { font-size: 18px; }
+  .status-resources .meter-cell { width: 25%; }
+  .status-resources .wide { display: none; }
+  .status-resources td, .status-resources th { padding: 0.3em 0.3em; }
+}

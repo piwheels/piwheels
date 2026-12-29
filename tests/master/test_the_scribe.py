@@ -291,7 +291,7 @@ def test_write_status_page(db_queue, task, scribe_queue, master_config,
     assert all(c.find('svg', class_='chart') for c in charts)
     # No archive configured, so no archive row
     resources = [
-        [cell.get_text(strip=True) for cell in tr.find_all(['th', 'td'])]
+        [cell.get_text(' ', strip=True) for cell in tr.find_all(['th', 'td'])]
         for tr in bs.find('table', class_='status-resources').find_all('tr')
     ]
     assert resources == [

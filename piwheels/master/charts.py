@@ -49,6 +49,8 @@ LEFT = 48
 RIGHT = 56
 TOP = 10
 BOTTOM = 24
+# Minimum vertical gap between end-of-line labels
+LABEL_GAP = 20
 
 # Categorical slots, in fixed order: a series keeps its slot (by ABI, for
 # instance) whatever else is on the chart
@@ -80,11 +82,12 @@ def nice_ceiling(value):
 
 def format_number(value):
     """
-    Compact axis label for *value*: 1,500 becomes "1.5k".
+    Compact axis label for *value*: 1,500 becomes "1.5k". Short labels leave
+    room for larger text on narrow screens.
     """
     if abs(value) >= 1_000_000:
         return '{:g}M'.format(round(value / 1_000_000, 1))
-    if abs(value) >= 10_000:
+    if abs(value) >= 1000:
         return '{:g}k'.format(round(value / 1000, 1))
     if isinstance(value, float) and not value.is_integer():
         return '{:g}'.format(round(value, 1))
@@ -208,8 +211,9 @@ def time_chart(timestamps, series, *, stacked=False, minimum=None,
         placed = []
         for label, value, slot in sorted(ends, key=lambda e: e[1]):
             ly = y(value)
-            if placed and placed[-1] - ly < 12:
-                ly = placed[-1] - 12
+            # Room for the larger text used on narrow screens
+            if placed and placed[-1] - ly < LABEL_GAP:
+                ly = placed[-1] - LABEL_GAP
             placed.append(ly)
             parts.append(
                 '<text class="end-label" x="{}" y="{:.1f}" dy="0.32em">{}'
