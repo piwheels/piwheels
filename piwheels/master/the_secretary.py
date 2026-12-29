@@ -144,7 +144,7 @@ class TheSecretary(tasks.PausingTask):
         except IOError as e:
             self.logger.error(str(e))
         else:
-            if msg in ('HOME', 'SEARCH', 'LOG', 'DELPKG', 'DELVER',
+            if msg in ('HOME', 'STATUS', 'SEARCH', 'LOG', 'DELPKG', 'DELVER',
                        'DELFILES', 'BOTHNOW'):
                 self.output.send_msg(msg, data)
                 if msg in ('DELPKG', 'DELVER', 'DELFILES', 'BOTHNOW'):

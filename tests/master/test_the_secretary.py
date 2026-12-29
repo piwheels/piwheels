@@ -108,6 +108,13 @@ def test_pass_through(task, web_queue, scribe_queue, stats_data, db_queue):
     scribe_queue.check()
     assert web_queue.recv_msg() == ('DONE', None)
 
+    web_queue.send_msg('STATUS', [stats_data.as_message()])
+    scribe_queue.expect('STATUS', [stats_data.as_message()])
+    scribe_queue.send('DONE')
+    task.poll(0)
+    scribe_queue.check()
+    assert web_queue.recv_msg() == ('DONE', None)
+
     web_queue.send_msg('SEARCH', {'foo': (0, 1)})
     scribe_queue.expect('SEARCH', {'foo': (0, 1)})
     scribe_queue.send('DONE')

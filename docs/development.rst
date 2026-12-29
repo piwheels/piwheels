@@ -215,7 +215,9 @@ Implemented in: :class:`piwheels.master.big_brother.BigBrother`.
 This task is a bit of a miscellaneous one. It sits around periodically
 generating statistics about the system as a whole (number of files, number of
 packages, number of successful builds, number of builds in the last hour, free
-disk space, etc.) and sends these off to the :ref:`the-scribe`.
+disk space, etc.) and sends these off to the :ref:`the-scribe`. It keeps the
+last 6 hours of these statistics, which it replays to newly attached monitors,
+and sends to :ref:`the-scribe` every hour for the status page.
 
 
 .. _the-scribe:
@@ -228,6 +230,9 @@ Implemented in: :class:`piwheels.master.the_scribe.TheScribe`.
 This task generates the web output for piwheels. It generates the home-page
 with statistics from :ref:`big-brother`, the overall package index, individual
 package file lists, and project pages with messages from :ref:`slave-driver`.
+It also writes a status page (``status/index.html``) every hour, with the build
+queue and builds per ABI, and graphs of the last 6 hours of statistics from
+:ref:`big-brother`.
 
 
 .. _the-secretary:
