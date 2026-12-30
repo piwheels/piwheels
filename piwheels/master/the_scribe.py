@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from itertools import zip_longest
 from operator import itemgetter
 from collections import namedtuple
+from types import SimpleNamespace
 from importlib.resources import files, as_file
 
 from chameleon import PageTemplateLoader
@@ -52,6 +53,7 @@ from .. import const, protocols, tasks, transport
 from ..archive import archive_mounted
 from ..format import format_size
 from ..states import mkdir_override_symlink, MasterStats
+from .charts import time_chart, nice_ceiling, SERIES_COLORS
 from ..build_logs import get_log_file_path, get_log_url
 from .the_oracle import DbClient
 from .version import parse_version
@@ -132,6 +134,7 @@ class TheScribe(tasks.PauseableTask):
             self.output_path,
             self.output_path / 'simple',
             self.output_path / 'project',
+            self.output_path / 'status',
         )
         for path in required_paths:
             try:
@@ -181,6 +184,9 @@ class TheScribe(tasks.PauseableTask):
         * "HOME", a request to write the homepage with some associated
           statistics
 
+        * "STATUS", a request to write the status page from the statistics
+          history
+
         * "BOTH", a request to write the index and project page for the
           specified package
 
@@ -221,6 +227,9 @@ class TheScribe(tasks.PauseableTask):
             elif msg == 'HOME':
                 self.write_homepage(MasterStats.from_message(data))
                 self.write_sitemap()
+            elif msg == 'STATUS':
+                self.write_status_page(
+                    [MasterStats.from_message(stats) for stats in data])
             elif msg == 'SEARCH':
                 search_index = data
                 self.write_search_index(search_index)
@@ -270,6 +279,137 @@ class TheScribe(tasks.PauseableTask):
                     if debian
                 ],
                 posts=self.get_latest_blog_posts(10),
+            ))
+
+    def write_status_page(self, history):
+        """
+        Writes the status page (status/index.html), with graphs of the
+        statistics *history* (a list of :class:`MasterStats`, oldest first)
+        that :class:`BigBrother` sends every hour.
+        """
+        self.logger.info('writing status page')
+        latest = history[-1]
+        first = history[0]
+        times = [stats.timestamp for stats in history]
+        # Python version order, so each ABI keeps its colour; ABIs that only
+        # appear in the stats (not expected) go last
+        abi_order = [abi for abi, debian, minor, skip in self.abi_info]
+        skipped = {abi for abi, debian, minor, skip in self.abi_info if skip}
+        seen = set()
+        active = set()
+        for stats in history:
+            for counts in (stats.builds_pending, stats.builds_last_hour):
+                seen.update(counts)
+                active.update(abi for abi, count in counts.items() if count)
+        # Leave out skipped (e.g. end-of-life) ABIs with nothing to show
+        seen -= skipped - active
+        abis = [abi for abi in abi_order if abi in seen]
+        abis += sorted(seen - set(abis))
+        slots = {
+            abi: index % len(SERIES_COLORS) for index, abi in enumerate(abis)}
+        platforms = {
+            abi: '{}, {}'.format(debian, python_label(abi, minor))
+            if debian else python_label(abi, minor)
+            for abi, debian, minor, skip in self.abi_info
+        }
+
+        def per_abi(attr):
+            return [
+                (abi, [getattr(stats, attr).get(abi, 0) for stats in history],
+                 slots[abi])
+                for abi in abis
+            ]
+
+        def single(label, attr):
+            return [(label, [getattr(stats, attr) for stats in history], 0)]
+
+        def abi_state(queue, builds):
+            if builds:
+                return 'ok'
+            elif queue:
+                return 'stalled'
+            else:
+                return 'idle'
+
+        def chart(title, series, **kwargs):
+            return SimpleNamespace(
+                title=title,
+                legend=[(label, SERIES_COLORS[slot])
+                        for label, values, slot in series],
+                svg=time_chart(times, series, **kwargs))
+
+        load_peak = max(stats.load_average for stats in history)
+        temp_peak = max(stats.cpu_temp for stats in history)
+        charts = [
+            chart('Build queue', per_abi('builds_pending'), stacked=True),
+            chart('Builds per hour', per_abi('builds_last_hour')),
+            chart('Downloads per hour',
+                  single('downloads', 'downloads_last_hour')),
+            chart('New releases per hour', single('releases', 'new_last_hour')),
+            chart('Master load average', single('load', 'load_average'),
+                  maximum=max(4, nice_ceiling(load_peak)[0])),
+            chart('Master CPU temperature (\N{DEGREE SIGN}C)',
+                  single('temp', 'cpu_temp'), minimum=40,
+                  maximum=max(80, nice_ceiling(temp_peak - 40)[0] + 40),
+                  unit='\N{DEGREE SIGN}C'),
+        ]
+
+        def resource(name, size, free):
+            used = size - free
+            return SimpleNamespace(
+                name=name, percent=round(used * 100 / size),
+                detail='{} free / {}'.format(short_size(free), short_size(size)))
+
+        resources = [
+            resource('Disk', latest.disk_size, latest.disk_free)
+            if latest.disk_size else None,
+            resource('Archive', latest.archive_size, latest.archive_free)
+            if latest.archive_size else None,
+            resource('Memory', latest.mem_size, latest.mem_free)
+            if latest.mem_size else None,
+            resource('Swap', latest.swap_size, latest.swap_free)
+            if latest.swap_size else None,
+        ]
+        queue = sum(latest.builds_pending.values())
+        with AtomicReplaceFile(self.output_path / 'status' / 'index.html',
+                               encoding='utf-8') as index:
+            index.file.write(self.templates['status'](
+                layout=self.templates['layout']['layout'],
+                page='status',
+                title='Status',
+                description='piwheels build and server status',
+                generated=latest.timestamp.strftime('%Y-%m-%d %H:%M %Z'),
+                period='{:%H:%M} to {:%H:%M %Z}'.format(
+                    first.timestamp, latest.timestamp),
+                summary=SimpleNamespace(
+                    queue=queue,
+                    queue_change=queue - sum(first.builds_pending.values()),
+                    builds=sum(latest.builds_last_hour.values()),
+                    packages_built=latest.packages_built,
+                    files=latest.files_count,
+                    builds_size=short_size(latest.builds_size),
+                    downloads=latest.downloads_last_hour,
+                    downloads_month=latest.downloads_last_month,
+                    releases=latest.new_last_hour,
+                ),
+                abis=[
+                    SimpleNamespace(
+                        abi=abi,
+                        platform=platforms.get(abi, ''),
+                        color=SERIES_COLORS[slots[abi]],
+                        queue=latest.builds_pending.get(abi, 0),
+                        queue_change=(
+                            latest.builds_pending.get(abi, 0) -
+                            first.builds_pending.get(abi, 0)),
+                        builds=latest.builds_last_hour.get(abi, 0),
+                        state=abi_state(
+                            latest.builds_pending.get(abi, 0),
+                            latest.builds_last_hour.get(abi, 0)),
+                    )
+                    for abi in abis
+                ],
+                charts=charts,
+                resources=[res for res in resources if res is not None],
             ))
 
     def write_search_index(self, search_index):
@@ -835,6 +975,18 @@ def grouper(iterable, n, fillvalue=None):
     # grouper('ABCDEFG', 3, 'x') --> ABC DEF Gxx"
     args = [iter(iterable)] * n
     return zip_longest(*args, fillvalue=fillvalue)
+
+
+def short_size(size):
+    """
+    Format *size* (in bytes) compactly, with a decimal place for values under
+    10 (in whatever unit is chosen), e.g. "1.5 TB" rather than "2 TB".
+    """
+    label = format_size(size, template='{size:.1f} {suffix}')
+    number, suffix = label.split(' ')
+    if float(number) >= 10:
+        return format_size(size)
+    return label
 
 
 def python_label(abi, minor):

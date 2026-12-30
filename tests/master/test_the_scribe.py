@@ -41,7 +41,8 @@ from bs4 import BeautifulSoup
 
 from piwheels import const, protocols, transport
 from piwheels.states import MasterStats
-from piwheels.master.the_scribe import TheScribe, AtomicReplaceFile, python_label
+from piwheels.master.the_scribe import (
+    TheScribe, AtomicReplaceFile, python_label, short_size)
 
 
 UTC = timezone.utc
@@ -216,6 +217,99 @@ def test_write_homepage(db_queue, task, scribe_queue, master_config, stats_data)
         ['Jessie', 'Python 3.4', 'Inactive (end of life)'],
         ['Stretch', 'Python 3.5', 'Active'],
     ]
+
+
+def status_history(stats_data, *, queue_end=90, builds_end=12):
+    start = datetime(2026, 12, 29, 8, 0, tzinfo=UTC)
+    return [
+        stats_data._replace(
+            timestamp=start + timedelta(minutes=5 * i),
+            builds_pending={'cp34m': 0, 'cp35m': 100 - i if i < 72 else queue_end,
+                            'cp99': 1},
+            builds_last_hour={'cp34m': 0, 'cp35m': 20 if i < 72 else builds_end},
+            builds_size=2 * 1024 ** 3,
+            new_last_hour=30,
+            disk_size=1000 * 1024 ** 3, disk_free=250 * 1024 ** 3,
+            mem_size=8 * 1024 ** 3, mem_free=6 * 1024 ** 3,
+            swap_size=2 * 1024 ** 3, swap_free=2 * 1024 ** 3,
+            cpu_temp=55.0, load_average=1.5,
+        )
+        for i in range(73)
+    ]
+
+
+def write_status(db_queue, task, scribe_queue, master_config, history):
+    db_queue.expect('ALLPKGS')
+    db_queue.send('OK', {'foo'})
+    db_queue.expect('ABIINFO')
+    db_queue.send('OK', ABI_INFO)
+    task.once()
+    scribe_queue.send_msg('STATUS', [s.as_message() for s in history])
+    task.poll(0)
+    db_queue.check()
+    assert scribe_queue.recv_msg() == ('DONE', None)
+    page = Path(master_config.output_path) / 'status' / 'index.html'
+    assert page.is_file()
+    return make_bs(page)
+
+
+def test_write_status_page(db_queue, task, scribe_queue, master_config,
+                           stats_data):
+    history = status_history(stats_data)
+    bs = write_status(db_queue, task, scribe_queue, master_config, history)
+    assert 'Generated 2026-12-29 14:00 UTC' in bs.find(
+        class_='status-period').get_text()
+    tiles = {
+        tile.find(class_='label').get_text(): (
+            tile.find(class_='value').get_text(),
+            tile.find(class_='detail').get_text())
+        for tile in bs.find_all(class_='status-tile')
+    }
+    assert tiles == {
+        'Build queue': ('91', '-10 over the period'),
+        'Builds (last hour)': ('12', '123 packages built'),
+        'Files': ('234', '2.0 GB'),
+        'Downloads (last hour)': ('12', '345 in 30 days'),
+        'New releases (last hour)': ('30', 'from PyPI'),
+    }
+    # The end-of-life ABI with nothing queued or built is left out, and the
+    # unknown one goes last
+    rows = [
+        [td.get_text(' ', strip=True) for td in tr.find_all('td')]
+        for tr in bs.find('table', class_='status-abis').tbody.find_all('tr')
+    ]
+    assert rows == [
+        ['cp35m', 'Stretch, Python 3.5', '90', '-10', '12', 'OK'],
+        ['cp99', '', '1', '+0', '0', 'No builds'],
+    ]
+    charts = bs.find_all('figure', class_='status-chart')
+    assert [c.find(class_='chart-title').get_text() for c in charts] == [
+        'Build queue', 'Builds per hour', 'Downloads per hour',
+        'New releases per hour', 'Master load average',
+        'Master CPU temperature (\N{DEGREE SIGN}C)',
+    ]
+    assert all(c.find('svg', class_='chart') for c in charts)
+    # No archive configured, so no archive row
+    resources = [
+        [cell.get_text(' ', strip=True) for cell in tr.find_all(['th', 'td'])]
+        for tr in bs.find('table', class_='status-resources').find_all('tr')
+    ]
+    assert resources == [
+        ['Disk', '', '75% used', '250 GB free / 1000 GB'],
+        ['Memory', '', '25% used', '6.0 GB free / 8.0 GB'],
+        ['Swap', '', '0% used', '2.0 GB free / 2.0 GB'],
+    ]
+
+
+def test_write_status_page_idle(db_queue, task, scribe_queue, master_config,
+                                stats_data):
+    history = status_history(stats_data, queue_end=0, builds_end=0)
+    bs = write_status(db_queue, task, scribe_queue, master_config, history)
+    states = [
+        tr.find_all('td')[-1].get_text(strip=True)
+        for tr in bs.find('table', class_='status-abis').tbody.find_all('tr')
+    ]
+    assert states == ['Idle', 'No builds']
 
 
 def test_write_log(db_queue, task, scribe_queue, master_config):
@@ -1673,3 +1767,14 @@ def test_python_label():
     assert python_label('cp311', 11) == 'Python 3.11'
     # No Python 3 minor version (e.g. Python 2): show the ABI itself
     assert python_label('cp27mu', None) == 'cp27mu'
+
+
+@pytest.mark.parametrize('size, expected', [
+    (0, '0 B'),
+    (512, '512 B'),
+    (1536, '1.5 KB'),
+    (15 * 1024 ** 3, '15 GB'),
+    (int(3.6 * 1024 ** 4), '3.6 TB'),
+])
+def test_short_size(size, expected):
+    assert short_size(size) == expected

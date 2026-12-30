@@ -1,0 +1,110 @@
+<div metal:use-macro="layout">
+  <div metal:fill-slot="title" tal:omit-tag="1">Status</div>
+
+  <div metal:fill-slot="head" tal:omit-tag="1">
+    <meta name="robots" content="noindex, nofollow" />
+  </div>
+
+  <div metal:fill-slot="content" tal:omit-tag="1">
+    <section id="status">
+      <div class="content no-sidebar">
+        <h2>Status</h2>
+        <p class="status-period">Generated ${generated}, covering
+        ${period}. This page is rewritten every hour.</p>
+
+        <div class="status-tiles">
+          <div class="status-tile">
+            <div class="label">Build queue</div>
+            <div class="value">${'{:,}'.format(summary.queue)}</div>
+            <div class="detail">${'{:+,}'.format(summary.queue_change)} over the period</div>
+          </div>
+          <div class="status-tile">
+            <div class="label">Builds (last hour)</div>
+            <div class="value">${'{:,}'.format(summary.builds)}</div>
+            <div class="detail">${'{:,}'.format(summary.packages_built)} packages built</div>
+          </div>
+          <div class="status-tile">
+            <div class="label">Files</div>
+            <div class="value">${'{:,}'.format(summary.files)}</div>
+            <div class="detail">${summary.builds_size}</div>
+          </div>
+          <div class="status-tile">
+            <div class="label">Downloads (last hour)</div>
+            <div class="value">${'{:,}'.format(summary.downloads)}</div>
+            <div class="detail">${'{:,}'.format(summary.downloads_month)} in 30 days</div>
+          </div>
+          <div class="status-tile">
+            <div class="label">New releases (last hour)</div>
+            <div class="value">${'{:,}'.format(summary.releases)}</div>
+            <div class="detail">from PyPI</div>
+          </div>
+        </div>
+
+        <h3>By ABI</h3>
+        <div class="table-scroll">
+        <table class="status-abis">
+          <thead>
+            <tr>
+              <th>ABI</th>
+              <th class="platform">Platform</th>
+              <th class="num">Queue</th>
+              <th class="num">Change</th>
+              <th class="num">Builds <span class="wide">(last hour)</span><span class="narrow">/hr</span></th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr tal:repeat="abi abis">
+              <td class="abi"><span class="swatch" style="background-color: ${abi.color}"></span>${abi.abi}</td>
+              <td class="platform">${abi.platform}</td>
+              <td class="num">${'{:,}'.format(abi.queue)}</td>
+              <td class="num">${'{:+,}'.format(abi.queue_change)}</td>
+              <td class="num">${'{:,}'.format(abi.builds)}</td>
+              <td tal:condition="abi.state == 'ok'"><span class="state state-ok">OK</span></td>
+              <td tal:condition="abi.state == 'idle'"><span class="state state-idle">Idle</span></td>
+              <td tal:condition="abi.state == 'stalled'"><span class="state state-warning"
+                  title="Packages are queued but nothing was built in the last hour">No builds</span></td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h3>History</h3>
+        <div class="status-charts">
+          <figure tal:repeat="chart charts" class="status-chart">
+            <figcaption>
+              <span class="chart-title">${chart.title}</span>
+              <span tal:condition="len(chart.legend) > 1" class="legend">
+                <span tal:repeat="(label, color) chart.legend"><span class="swatch" style="background-color: ${color}"></span>${label}</span>
+              </span>
+            </figcaption>
+            <div class="chart-wrap">
+              <div tal:replace="structure chart.svg" />
+              <div class="chart-tooltip" hidden=""></div>
+            </div>
+          </figure>
+        </div>
+
+        <h3>Master</h3>
+        <table class="status-resources">
+          <tr tal:repeat="res resources">
+            <th>${res.name}</th>
+            <td class="meter-cell">
+              <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100"
+                   aria-valuenow="${res.percent}" aria-label="${res.name} used">
+                <div class="${'meter-fill meter-high' if res.percent >= 90 else 'meter-fill'}"
+                     style="width: ${res.percent}%"></div>
+              </div>
+            </td>
+            <td class="num percent">${res.percent}%<span class="wide"> used</span></td>
+            <td class="num">${res.detail}</td>
+          </tr>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div metal:fill-slot="scripts" tal:omit-tag="1">
+    <script src="/status.js"></script>
+  </div>
+</div>

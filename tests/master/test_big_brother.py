@@ -311,3 +311,32 @@ def test_replay_history_short(task, stats_data):
 
 def test_history_length(task):
     assert task.history.maxlen == 6 * 60 * 6
+
+
+def test_update_status_page(web_queue, task, stats_data):
+    # One reading every 10 seconds for an hour; the status page gets one
+    # every 5 minutes, plus the latest
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for i in range(360):
+        task.history.append(stats_data._replace(
+            timestamp=start + timedelta(seconds=10 * i)))
+    expected = [
+        stats_data._replace(timestamp=start + timedelta(minutes=5 * m))
+        for m in range(12)
+    ] + [stats_data._replace(timestamp=start + timedelta(seconds=3590))]
+    web_queue.expect('STATUS', [s.as_message() for s in expected])
+    web_queue.send('DONE')
+    task.update_status_page()
+    web_queue.check()
+
+
+def test_update_status_page_no_history(web_queue, task):
+    task.update_status_page()
+    web_queue.check()
+
+
+def test_update_status_page_paused(web_queue, task, stats_data):
+    task.history.append(stats_data)
+    task.paused = True
+    task.update_status_page()
+    web_queue.check()

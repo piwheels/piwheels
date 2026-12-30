@@ -44,6 +44,8 @@ from .the_oracle import DbClient
 
 
 UTC = timezone.utc
+# The spacing of readings sent to TheScribe for the status page
+STATUS_INTERVAL = timedelta(minutes=5)
 
 
 class BigBrother(tasks.PausingTask):
@@ -105,6 +107,9 @@ class BigBrother(tasks.PausingTask):
         self.every(timedelta(minutes=60), self.update_search_index,
                    run_now=False)
         self.every(timedelta(seconds=60), self.update_homepage)
+        # The history starts empty, so there's nothing to show straight away
+        self.every(timedelta(hours=1), self.update_status_page,
+                   run_now=False)
         self.every(timedelta(seconds=10), self.update_stats)
         if self.archive_dir is not None:
             # Less often than the other stats as this is a round-trip to the
@@ -182,6 +187,19 @@ class BigBrother(tasks.PausingTask):
             self.stats = self.stats._replace(
                 timestamp=datetime.now(tz=UTC), **self.db.get_statistics())
             self.web_queue.send_msg('HOME', self.stats.as_message())
+            self.web_queue.recv_msg()
+
+    def update_status_page(self):
+        """
+        Send the stats history to :class:`TheScribe` for the status page, at
+        one reading per :data:`STATUS_INTERVAL` (plenty for its graphs, and
+        keeps the message small).
+        """
+        if not self.paused and self.history:
+            history = list(self.replay_history(
+                recent=1, interval=STATUS_INTERVAL))
+            self.web_queue.send_msg(
+                'STATUS', [stats.as_message() for stats in history])
             self.web_queue.recv_msg()
 
     def update_stats(self):

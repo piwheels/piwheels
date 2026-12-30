@@ -286,6 +286,7 @@ the_scribe = Protocol(recv={
     'BOTHNOW': str,  # package name; written immediately, not buffered
     'LOG':     ExactSequence([int, str]),  # build_id, log
     'HOME':    _master_stats,  # statistics
+    'STATUS':  [_master_stats],  # statistics history, oldest first
     'SEARCH':  {str: ExactSequence([int, int])},  # package: (downloads-recent, downloads-all)
 }, send={
     'DONE':    NoData,
