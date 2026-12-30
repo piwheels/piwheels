@@ -59,7 +59,7 @@ Description
 
 .. option:: -t DURATION, --timeout DURATION
 
-    The time to wait before assuming a build has failed (default: 3h)
+    The time to wait before assuming a build has failed (default: 6h)
 
 .. option:: -d DIR, --dir DIR
 

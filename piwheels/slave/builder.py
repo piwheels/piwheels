@@ -726,6 +726,7 @@ class Builder(Thread):
         return proc.call(
             self.build_command(log_file),
             env=self.build_environment(), event=self._stopped,
+            timeout=self.timeout.total_seconds(),
             stdin=proc.DEVNULL, stdout=proc.DEVNULL, stderr=proc.DEVNULL)
 
     def calc_apt_dependencies(self, wheel):

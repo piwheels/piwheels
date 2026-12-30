@@ -27,6 +27,8 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
+import os
+import signal
 from unittest import mock
 from threading import Event, Thread
 from datetime import datetime, timedelta, timezone
@@ -87,16 +89,102 @@ def test_proc_call_stopped(stop_event, stop_after):
     assert datetime.now(UTC) - start < timedelta(seconds=10)
 
 
+def running(pid):
+    """
+    Return whether *pid* is running (and not a zombie waiting to be reaped,
+    which an orphan can be in a container with no init process).
+    """
+    try:
+        with open('/proc/{}/stat'.format(pid)) as f:
+            state = f.read().rsplit(')', 1)[1].split()[0]
+    except FileNotFoundError:
+        return False
+    return state not in 'ZX'
+
+
+def wait_for_pid(path):
+    for i in range(50):
+        try:
+            return int(path.read_text())
+        except (FileNotFoundError, ValueError):
+            sleep(0.1)
+    raise AssertionError('child never wrote its pid')
+
+
 def test_proc_call_kill():
     args = ['sleep', '10']
-    with mock.patch('subprocess.Popen') as popen:
+    with mock.patch('subprocess.Popen') as popen, \
+            mock.patch('piwheels.proc.os.killpg') as killpg:
         def wait(timeout=None):
             raise proc.TimeoutExpired(args, 1)
-        popen().__enter__().wait.side_effect = wait
+        p = popen().__enter__()
+        p.wait.side_effect = wait
         with pytest.raises(proc.TimeoutExpired):
             proc.call(args, timeout=0.1)
-        assert popen().__enter__().terminate.call_count == 1
-        assert popen().__enter__().kill.call_count == 1
+        assert popen.call_args.kwargs['start_new_session']
+        # The whole process group is terminated, then killed
+        assert killpg.call_args_list == [
+            mock.call(p.pid, signal.SIGTERM), mock.call(p.pid, signal.SIGKILL)]
+        assert p.terminate.call_count == 0
+
+
+def test_proc_call_kill_no_session():
+    args = ['sleep', '10']
+    with mock.patch('subprocess.Popen') as popen, \
+            mock.patch('piwheels.proc.os.killpg') as killpg:
+        def wait(timeout=None):
+            raise proc.TimeoutExpired(args, 1)
+        p = popen().__enter__()
+        p.wait.side_effect = wait
+        with pytest.raises(proc.TimeoutExpired):
+            proc.call(args, timeout=0.1, start_new_session=False)
+        assert killpg.call_count == 0
+        assert p.terminate.call_count == 1
+        assert p.kill.call_count == 1
+
+
+def test_proc_call_group_gone():
+    # killpg finding nothing to signal isn't an error
+    args = ['sleep', '10']
+    with mock.patch('subprocess.Popen') as popen, \
+            mock.patch('piwheels.proc.os.killpg') as killpg:
+        popen().__enter__().wait.side_effect = proc.TimeoutExpired(args, 1)
+        killpg.side_effect = ProcessLookupError()
+        with pytest.raises(proc.TimeoutExpired):
+            proc.call(args, timeout=0.1)
+
+
+def test_proc_call_timeout_kills_children(tmp_path):
+    # Like pip leaving a compiler running: the shell starts a child, and
+    # both must be gone after the timeout
+    pid_file = tmp_path / 'pid'
+    start = datetime.now(UTC)
+    with pytest.raises(proc.TimeoutExpired):
+        proc.call(
+            ['sh', '-c', 'sleep 30 & echo $! > {}; wait'.format(pid_file)],
+            timeout=1)
+    child = wait_for_pid(pid_file)
+    for i in range(20):
+        if not running(child):
+            break
+        sleep(0.1)
+    assert not running(child)
+    assert datetime.now(UTC) - start < timedelta(seconds=10)
+
+
+def test_proc_call_stopped_kills_children(tmp_path, stop_event, stop_after):
+    pid_file = tmp_path / 'pid'
+    stop_after(1)
+    with pytest.raises(proc.ProcessTerminated):
+        proc.call(
+            ['sh', '-c', 'sleep 30 & echo $! > {}; wait'.format(pid_file)],
+            event=stop_event)
+    child = wait_for_pid(pid_file)
+    for i in range(20):
+        if not running(child):
+            break
+        sleep(0.1)
+    assert not running(child)
 
 
 def test_proc_check_call_okay():
@@ -136,11 +224,44 @@ def test_proc_check_output_bad():
 
 def test_proc_check_output_kill():
     args = ['sleep', '10']
+    with mock.patch('subprocess.Popen') as popen, \
+            mock.patch('piwheels.proc.os.killpg') as killpg:
+        def communicate(input=None, timeout=None):
+            raise proc.TimeoutExpired(args, 1)
+        p = popen().__enter__()
+        p.communicate.side_effect = communicate
+        with pytest.raises(proc.TimeoutExpired):
+            proc.check_output(args, timeout=0.1)
+        assert popen.call_args.kwargs['start_new_session']
+        assert killpg.call_args_list == [
+            mock.call(p.pid, signal.SIGTERM), mock.call(p.pid, signal.SIGKILL)]
+
+
+def test_proc_check_output_kill_no_session():
+    args = ['sleep', '10']
     with mock.patch('subprocess.Popen') as popen:
         def communicate(input=None, timeout=None):
             raise proc.TimeoutExpired(args, 1)
         popen().__enter__().communicate.side_effect = communicate
         with pytest.raises(proc.TimeoutExpired):
-            proc.check_output(args, timeout=0.1)
+            proc.check_output(args, timeout=0.1, start_new_session=False)
         assert popen().__enter__().terminate.call_count == 1
         assert popen().__enter__().kill.call_count == 1
+
+
+def test_proc_check_output_timeout_kills_children(tmp_path):
+    # The orphaned child holds the output pipe open, so if it isn't killed,
+    # check_output waits for it to finish (30 seconds) instead of returning
+    pid_file = tmp_path / 'pid'
+    start = datetime.now(UTC)
+    with pytest.raises(proc.TimeoutExpired):
+        proc.check_output(
+            ['sh', '-c', 'sleep 30 & echo $! > {}; wait'.format(pid_file)],
+            timeout=1)
+    child = wait_for_pid(pid_file)
+    for i in range(20):
+        if not running(child):
+            break
+        sleep(0.1)
+    assert not running(child)
+    assert datetime.now(UTC) - start < timedelta(seconds=10)
