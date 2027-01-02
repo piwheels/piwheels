@@ -371,6 +371,33 @@ class TheScribe(tasks.PauseableTask):
             if latest.swap_size else None,
         ]
         queue = sum(latest.builds_pending.values())
+        summary = SimpleNamespace(
+            queue=queue,
+            queue_change=queue - sum(first.builds_pending.values()),
+            builds=sum(latest.builds_last_hour.values()),
+            packages_built=latest.packages_built,
+            files=latest.files_count,
+            builds_size=short_size(latest.builds_size),
+            downloads=latest.downloads_last_hour,
+            downloads_month=latest.downloads_last_month,
+            releases=latest.new_last_hour,
+        )
+        abi_rows = [
+            SimpleNamespace(
+                abi=abi,
+                platform=platforms.get(abi, ''),
+                color=SERIES_COLORS[slots[abi]],
+                queue=latest.builds_pending.get(abi, 0),
+                queue_change=(
+                    latest.builds_pending.get(abi, 0) -
+                    first.builds_pending.get(abi, 0)),
+                builds=latest.builds_last_hour.get(abi, 0),
+                state=abi_state(
+                    latest.builds_pending.get(abi, 0),
+                    latest.builds_last_hour.get(abi, 0)),
+            )
+            for abi in abis
+        ]
         with AtomicReplaceFile(self.output_path / 'status' / 'index.html',
                                encoding='utf-8') as index:
             index.file.write(self.templates['status'](
@@ -381,36 +408,39 @@ class TheScribe(tasks.PauseableTask):
                 generated=latest.timestamp.strftime('%Y-%m-%d %H:%M %Z'),
                 period='{:%H:%M} to {:%H:%M %Z}'.format(
                     first.timestamp, latest.timestamp),
-                summary=SimpleNamespace(
-                    queue=queue,
-                    queue_change=queue - sum(first.builds_pending.values()),
-                    builds=sum(latest.builds_last_hour.values()),
-                    packages_built=latest.packages_built,
-                    files=latest.files_count,
-                    builds_size=short_size(latest.builds_size),
-                    downloads=latest.downloads_last_hour,
-                    downloads_month=latest.downloads_last_month,
-                    releases=latest.new_last_hour,
-                ),
-                abis=[
-                    SimpleNamespace(
-                        abi=abi,
-                        platform=platforms.get(abi, ''),
-                        color=SERIES_COLORS[slots[abi]],
-                        queue=latest.builds_pending.get(abi, 0),
-                        queue_change=(
-                            latest.builds_pending.get(abi, 0) -
-                            first.builds_pending.get(abi, 0)),
-                        builds=latest.builds_last_hour.get(abi, 0),
-                        state=abi_state(
-                            latest.builds_pending.get(abi, 0),
-                            latest.builds_last_hour.get(abi, 0)),
-                    )
-                    for abi in abis
-                ],
+                summary=summary,
+                abis=abi_rows,
                 charts=charts,
                 resources=[res for res in resources if res is not None],
             ))
+        self.write_status_json(latest.timestamp, summary, abi_rows)
+
+    def write_status_json(self, generated, summary, abi_rows):
+        """
+        Writes status/status.json, a machine-readable equivalent of the
+        summary tiles and per-ABI table on the status page (e.g. for
+        external tooling like slave autoscaling, which can poll this
+        instead of scraping HTML). Lives alongside index.html so it's
+        covered by the same HTTP basic auth.
+        """
+        self.logger.info('writing status json')
+        with AtomicReplaceFile(self.output_path / 'status' / 'status.json',
+                               encoding='utf-8') as f:
+            json.dump({
+                'generated': generated.isoformat(),
+                'queue': summary.queue,
+                'queue_change': summary.queue_change,
+                'builds_last_hour': summary.builds,
+                'abis': {
+                    row.abi: {
+                        'queue': row.queue,
+                        'queue_change': row.queue_change,
+                        'builds_last_hour': row.builds,
+                        'state': row.state,
+                    }
+                    for row in abi_rows
+                },
+            }, f.file, check_circular=False, separators=(',', ':'))
 
     def write_search_index(self, search_index):
         """
