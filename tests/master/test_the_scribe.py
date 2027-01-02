@@ -312,6 +312,32 @@ def test_write_status_page_idle(db_queue, task, scribe_queue, master_config,
     assert states == ['Idle', 'No builds']
 
 
+def test_write_status_json(db_queue, task, scribe_queue, master_config,
+                           stats_data):
+    history = status_history(stats_data)
+    write_status(db_queue, task, scribe_queue, master_config, history)
+    json_path = Path(master_config.output_path) / 'status' / 'status.json'
+    assert json_path.is_file()
+    with json_path.open('r', encoding='utf-8') as f:
+        data = json.load(f)
+    assert data == {
+        'generated': '2026-12-29T14:00:00+00:00',
+        'queue': 91,
+        'queue_change': -10,
+        'builds_last_hour': 12,
+        'abis': {
+            'cp35m': {
+                'queue': 90, 'queue_change': -10, 'builds_last_hour': 12,
+                'state': 'ok',
+            },
+            'cp99': {
+                'queue': 1, 'queue_change': 0, 'builds_last_hour': 0,
+                'state': 'stalled',
+            },
+        },
+    }
+
+
 def test_write_log(db_queue, task, scribe_queue, master_config):
     db_queue.expect('ALLPKGS')
     db_queue.send('OK', {'foo'})
